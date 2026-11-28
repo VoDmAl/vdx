@@ -138,7 +138,11 @@ pre-commit-line`, а что на нём, назначает личный про�
       commit` «nothing to commit»; `--pending` и напоминание держат строку, `--verify-last` — «not committed yet»,
       снять нечем; предложено считать отжившей строку, чьи пути не отличаются от HEAD — when: их ответ на
       `git-guard-line-taken-by-other-commit` (отправлено 2026-11-28, их сессия intercom поднята), срока нет; check:
-      `/vdm:intercom check`
+      `/vdm:intercom check` — 2026-11-28 первый ответ (`git-guard-line-taken-by-other-commit-outcome`): подтверждено по
+      коду vdm-git 2.30.1 (`prep_state` узнаёт коммит строки только по тексту сообщения), признак «пути не отличаются от
+      HEAD» принят как направление, различение по `.blobs`; кристалл ai-dev-plugins `git-guard-line-taken-by-other-commit`
+      (ready, основная сессия владельца), вероятно закроет и `git-guard-line-consumed-on-other-branch`. Ждём итог с
+      коммитом — when: их письмо, срока нет; check: `/vdm:intercom check`
 - [x] Владелец — форма команды, которая ждёт ветку другой машины до коммита (commit + push или push с догоном, имя),
       его слово 2026-11-13 «Ну давай» на «сначала только хук»; срока нет — when: владелец назовёт форму или спросит;
       после — команда в vdx, шаг `echelon guard wait`, итог echelon — 2026-11-14: Б, шаг строки git-guard (DL #2)
