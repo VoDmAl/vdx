@@ -192,13 +192,15 @@ cmux's» — я его не применил.
 - [x] П. 6 — вкладку, которую человек закрыл руками, наблюдатель сразу не открывает (Sidetrack #2) — 2026-11-28: память «закрыта» по машине, имени и времени создания (DL #2)
 - [x] П. 7 — не задваивать вкладки, которые после перезапуска cmux возвращают `--restore` и `--tab`; наблюдатель сам
       переживает перезапуск cmux (Sidetrack #1) — 2026-11-28: 30 с после старта ничего; свои вкладки — по `id`; запуск — `--watch --detach` из `~/.zshrc` с замком на минуту
-- [ ] Живая проверка у владельца — из `cli/`, во вкладке cmux вне tmux: `npm run vdx -- ai --watch`; сессии m3 без
-      терминала здесь (7 из 11 на 2026-11-28) — вкладками в группе «tmux» через 30 с, заголовок tmux в сайдбаре,
-      закрытая руками не возвращается, Ctrl-C — конец; lft ждёт vdx 0.72 (`--sessions`) — when: владелец запустит;
-      check: группа «tmux» в сайдбаре, `~/.local/state/vdx/watch.json`
-- [ ] Итог nas-info — `send nas-info … --reply-to vdx/cmux-sidebar-all-tmux-sessions`: версия с наблюдателем и строка
+- [x] Живая проверка у владельца — из `cli/`, во вкладке cmux вне tmux: `npm run vdx -- ai --watch` — 2026-11-28,
+      третий прогон (pid 88979): 5 вкладок, у всех клиент `xterm-256color` (`watch.json`: `seen`); первые два — DL #4
+- [ ] Заголовок tmux во вкладках наблюдателя и закрытая руками — не возвращается: смотрит владелец в сайдбаре — when:
+      владелец скажет; check: `watch.json` → `closed` после закрытой им вкладки; сессии lft (с 0.72.0 на lft) — вкладками
+- [x] Итог nas-info — `send nas-info … --reply-to vdx/cmux-sidebar-all-tmux-sessions`: версия с наблюдателем и строка
       для `~/.zshrc`, если она нужна (первый ответ ушёл 2026-11-26, `cmux-sidebar-all-tmux-sessions-outcome`); дальше мяч
-      у nas-info: приёмка на m3 и lft и строка в `docs/features/shared-terminal.md`. when: выпуск с пунктами 1–7
+      у nas-info: приёмка на m3 и lft и строка в `docs/features/shared-terminal.md`. when: выпуск с пунктами 1–7 —
+      2026-11-28 `nas-info/cmux-sidebar-all-tmux-sessions-0-72-0`: 0.72.0 (`eeffb9f`), строка `~/.zshrc`; их сессия
+      intercom поднята на m3
 
 ## References
 

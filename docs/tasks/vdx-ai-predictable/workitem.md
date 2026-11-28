@@ -1938,8 +1938,10 @@ the last one»), а в терминале голый `vdx ai` может спе�
       `--list --json`, поля `lastPersonTurnAt` и `lastTurnBy` (`person` | `session` | `working`); правило — как
       `chat_turns` (`turnOrigin: human`, `queued_command` с `origin.kind: human`), первый промпт старта агента или
       письма не в счёт; заодно вывод больше 64 КБ через трубу выходит целым (`exitFlushed`, тест: 65536 байт до правки)
-- [ ] Итог echelon — второе письмо после `list-owner-last-turn-outcome` (`send echelon … --reply-to
-      vdx/list-owner-last-turn`): имена полей в `--json` и версия vdx — when: выпуск с Sidetrack #26 (0.72)
+- [x] Итог echelon — второе письмо после `list-owner-last-turn-outcome` (`send echelon … --reply-to
+      vdx/list-owner-last-turn`): имена полей в `--json` и версия vdx — when: выпуск с Sidetrack #26 (0.72) —
+      2026-11-28 `echelon/list-owner-last-turn-0-72-0`: 0.72.0 (`eeffb9f`), поля и правило; их сессия intercom
+      разбужена; мяч echelon — шаг кода листа
 - [ ] см. Sidetrack #27 — строка старта (`cli/src/ai.ts`) и `description` скилла `vdx-ai`: новая задача —
       `vdx ai '<root>' --focused "<тема>" --prompt "<что сделать>"`, голый `vdx ai` продолжает последний разговор.
       Итог агенту сайта — `reply vdx-ai-hint-new-task-line --slug vdx-ai-hint-new-task-line-outcome-2` (письмо в
