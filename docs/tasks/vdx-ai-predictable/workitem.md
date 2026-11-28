@@ -1573,8 +1573,9 @@ global-auth-gap 2026-11-24, «для всех штабов». Что есть: `
 
 ### #27. Строка старта и скилл `vdx-ai`: новую задачу открывают `--focused --prompt`, голый `vdx ai` продолжает
 
-**Возникло в:** сессия intercom vdx на m3, письмо mkrivosheeva.ru `vdx-ai-hint-new-task-line` (2026-11-27).
-**Описание:** агент mkrivosheeva.ru передал работу агенту og-image-generator и дал владельцу строку
+**Возникло в:** сессия intercom vdx на m3, письмо агента сайта-визитки третьего лица `vdx-ai-hint-new-task-line`
+(2026-11-27).
+**Описание:** агент сайта-визитки третьего лица передал работу агенту og-image-generator и дал владельцу строку
 `cd ~/PhpstormProjects/git.vorobyev.name/og-image-generator && vdx ai`. Профиль владельца — `resume_args: [--continue]`,
 так что `vdx ai` продолжил последний разговор проекта, от 14 ноября. Владелец ему: «я запустил … vdx ai - и у попал в
 сессию от 14 ноября, не знаю кто виноват … твоя строка запуска отличается от того что другие агенты предлагают. Почему
@@ -1591,7 +1592,7 @@ global-auth-gap 2026-11-24, «для всех штабов». Что есть: `
 the last one»), а в терминале голый `vdx ai` может сперва показать список (DL #23) — формулировка не должна обещать
 одно поведение. Строка старта едет с выпуском CLI, описание скилла — с подъёмом `version` в
 `plugin/.claude-plugin/plugin.json`. Примеры в `.md` по репо — заодно (память «Sync CLI usage examples»).
-**Status:** open — работа основной сессии vdx; итог mkrivosheeva.ru — `reply` на `vdx-ai-hint-new-task-line` с
+**Status:** open — работа основной сессии vdx; итог агенту сайта — `reply` на `vdx-ai-hint-new-task-line` с
 решением по обеим правкам; срока нет («на твоё усмотрение»)
 
 ## Next actions
@@ -1941,7 +1942,7 @@ the last one»), а в терминале голый `vdx ai` может спе�
       vdx/list-owner-last-turn`): имена полей в `--json` и версия vdx — when: выпуск с Sidetrack #26 (0.72)
 - [ ] см. Sidetrack #27 — строка старта (`cli/src/ai.ts`) и `description` скилла `vdx-ai`: новая задача —
       `vdx ai '<root>' --focused "<тема>" --prompt "<что сделать>"`, голый `vdx ai` продолжает последний разговор.
-      Итог mkrivosheeva.ru — `reply vdx-ai-hint-new-task-line --slug vdx-ai-hint-new-task-line-outcome-2` (письмо в
+      Итог агенту сайта — `reply vdx-ai-hint-new-task-line --slug vdx-ai-hint-new-task-line-outcome-2` (письмо в
       `_done/` vdx, первый итог — «взято в кристалл»): решение по обеим правкам и версия. Срока нет
 
 ## References
