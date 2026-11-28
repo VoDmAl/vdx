@@ -5,7 +5,7 @@ description: "Коммит из папки Syncthing не ложится на с
 status: in-progress
 session-type: prd-prep
 created: 2026-11-13
-last-updated: 2026-11-22
+last-updated: 2026-11-28
 ---
 
 # vdx push, который ждёт ветку другой машины
@@ -133,6 +133,12 @@ pre-commit-line`, а что на нём, назначает личный про�
       нет, есть в `sh/<токен>.sh`); кристалл ai-dev-plugins `git-guard-handoff-other-repo` (ready, основная сессия
       владельца), red-тесты. Пока правки нет, совет хука «Run git-guard-prepare again» на такую строку ложный,
       `--supersede` не нужен. Ждём итог с коммитом — when: их письмо, срока нет; check: `/vdm:intercom check`
+- [ ] ai-dev-plugins — строка git-guard `1795307155-96909` (коммит учёта v1.18.0) осталась ждущей, хотя её пути ушли в
+      `0dc6307` (22.11, другая сессия vdx, в `origin/main`): 28.11 короткий вызов — шаг `pre-commit-line` 0, `git
+      commit` «nothing to commit»; `--pending` и напоминание держат строку, `--verify-last` — «not committed yet»,
+      снять нечем; предложено считать отжившей строку, чьи пути не отличаются от HEAD — when: их ответ на
+      `git-guard-line-taken-by-other-commit` (отправлено 2026-11-28, их сессия intercom поднята), срока нет; check:
+      `/vdm:intercom check`
 - [x] Владелец — форма команды, которая ждёт ветку другой машины до коммита (commit + push или push с догоном, имя),
       его слово 2026-11-13 «Ну давай» на «сначала только хук»; срока нет — when: владелец назовёт форму или спросит;
       после — команда в vdx, шаг `echelon guard wait`, итог echelon — 2026-11-14: Б, шаг строки git-guard (DL #2)
