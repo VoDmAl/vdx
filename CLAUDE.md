@@ -16,7 +16,7 @@ vdx — исследование и (позже) реализация систе
 ## Текущая фаза
 
 **Реализация (с 2026-05).** CLI `@vodmal/vdx-cli` в npm, сет
-`vdx-rubric-vodmal`, MCP-сервер, плагин Claude Code; решения — D1–D14 в
+`vdx-rubric-vodmal`, MCP-сервер, плагин Claude Code; решения — D1–D15 в
 [docs/decisions.md](docs/decisions.md), спека — `docs/specs/`. vdx по своей
 рубрике — общий L4 (с 2026-10-18): `main` на GitHub берёт коммит только после
 проверок CI, обязательных для всех. Версии и что открыто —
@@ -50,11 +50,13 @@ vdx — исследование и (позже) реализация систе
 
 ## Где что лежит
 
-- `docs/decisions.md` — research-журнал: что решено (D1–D11) / открыто / наблюдалось.
+- `docs/decisions.md` — research-журнал: что решено (D1–D15) / открыто / наблюдалось.
   Главный источник правды. Сюда же — новые решения и вопросы.
 - `docs/landscape.md` — обзор существующих инструментов (что делает / не делает).
 - `docs/maturity-rubric.md` — рубрика зрелости v0.2 (калибровано по 3 референсам).
 - `docs/decision.md` — итоговая рекомендация build-vs-adopt.
+- `docs/new-project-standard.md` — ТЗ стандарта проекта: что audit требует от
+  класса проекта (`site`) и как агент заводит новый проект (D15).
 - `docs/specs/` — спека ядра: rubric-format, manifest-format, overrides-format,
   mcp-api, drift-algorithm. Здесь же `vdx-rubric.example.yaml` — **зеркало**
   canonical-рубрики для документации.
