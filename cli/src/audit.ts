@@ -26,6 +26,8 @@ export interface AuditResult {
   primary_subpackage?: string;
   /** `metadata.version` of the rubric the levels come from; the manifest's baseline may name another. */
   scored_with?: string;
+  /** The project's class from the manifest, whose targets the axes took. */
+  kind?: string;
 }
 
 /**
@@ -110,8 +112,20 @@ export function audit(
     if (ov.until && ov.until < today) expired.push(ov.axis);
   }
 
-  const { ctx: subpackageCtx, relPath: subpackagePath } = resolveSubpackageCtx(ctx, manifest);
-  const rootCtx = rootAxisCtx(ctx, subpackageCtx, subpackagePath);
+  // The class and the live site, from the manifest, for every axis context (Р2, Р5).
+  const fromManifest = {
+    ...(manifest?.kind ? { kind: manifest.kind } : {}),
+    ...(manifest?.url ? { url: manifest.url } : {}),
+  };
+  const withManifest = { ...ctx, ...fromManifest };
+  const resolved = resolveSubpackageCtx(withManifest, manifest);
+  const subpackageCtx = { ...resolved.ctx, ...fromManifest };
+  const subpackagePath = resolved.relPath;
+  const rootCtx = rootAxisCtx(withManifest, subpackageCtx, subpackagePath);
+  // A class's targets stand in for the axes' defaults; an override still wins (Р3).
+  const classTargets = manifest?.kind ? rubric.kinds?.[manifest.kind]?.targets : undefined;
+  const targetOf = (axis: Rubric['axes'][number]): LevelName =>
+    (overrideByAxis.get(axis.id)?.target as LevelName) ?? classTargets?.[axis.id] ?? axis.default_target;
 
   const perAxis: AuditResult['per_axis'] = [];
   for (const axis of rubric.axes) {
@@ -120,7 +134,7 @@ export function audit(
         axis_id: axis.id,
         class: axis.class,
         achieved: 'L0',
-        target: axis.default_target,
+        target: targetOf(axis),
         drift_kind: 'aligned',
         suppressed: true,
       });
@@ -137,7 +151,7 @@ export function audit(
         axis_id: axis.id,
         class: axis.class,
         achieved: 'L0',
-        target: (overrideByAxis.get(axis.id)?.target as LevelName) ?? axis.default_target,
+        target: targetOf(axis),
         drift_kind: 'gap',
         unknown: { level: 'L1', reason: STACK_UNKNOWN },
         next: { level: 'L1', requires: NAME_THE_STACK },
@@ -149,7 +163,7 @@ export function audit(
         axis_id: axis.id,
         class: axis.class,
         achieved: 'L0',
-        target: axis.default_target,
+        target: targetOf(axis),
         drift_kind: 'excluded',
       });
       continue;
@@ -159,14 +173,14 @@ export function audit(
         axis_id: axis.id,
         class: axis.class,
         achieved: 'L0',
-        target: axis.default_target,
+        target: targetOf(axis),
         drift_kind: 'excluded',
       });
       continue;
     }
     const { achieved, not_required, unknown, not_met } = evalAxisDetailed(axis, evalCtx);
     const ov = overrideByAxis.get(axis.id);
-    const target = (ov?.target as LevelName) ?? axis.default_target;
+    const target = targetOf(axis);
     const drift: 'aligned' | 'gap' | 'over' =
       levelToInt(achieved) === levelToInt(target)
         ? 'aligned'
@@ -205,6 +219,7 @@ export function audit(
     overrides,
     expired_overrides: expired,
     scored_with: rubric.metadata.version,
+    ...(manifest?.kind ? { kind: manifest.kind } : {}),
   };
   if (subpackagePath) result.primary_subpackage = subpackagePath;
   return result;

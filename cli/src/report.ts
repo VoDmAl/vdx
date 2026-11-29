@@ -37,6 +37,7 @@ export function reportMarkdown(r: AuditResult): string {
   const scored = scoredWithLine(r);
   if (scored) lines.push(scored);
   lines.push(`- **Stack**: \`${r.stack}\``);
+  if (r.kind) lines.push(`- **Kind**: \`${r.kind}\` — the targets are this class's`);
   lines.push(`- **Achieved level**: **${r.achieved_level}**`);
   lines.push('');
   lines.push(`## Axes`);

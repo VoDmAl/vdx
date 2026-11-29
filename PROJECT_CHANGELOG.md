@@ -4,6 +4,15 @@
 
 ## 2026-11-28
 
+### Сет v1.21.0 и CLI: класс проекта `site` / `sandbox`, стандарт сайта, `branch-protection` — путь к пользователям
+
+`[_.vdx] kind` и `url` в манифесте; `kinds.site` в сете — цели «лучшее у семьи»; оси `site-deploy` (рецепт → smoke
+`/healthz` → откат → после проверок) и `site-share-card` (теги → своя картинка → живая проверка по `url`);
+`branch-protection` L3 — каждый путь к пользователям ждёт проверки: выкладка руками не засчитывается, дальше
+`sandbox`, защита ветки или выкладка в CI после тестов. Предикаты — `cli/src/site.ts`. На клонах трёх сайтов
+с `kind = "site"`: сайт на Grav почти на стандарте (`code-style`, `shared-infra`), `site-share-card` L3 у всех
+([new-project-standard](docs/tasks/new-project-standard/workitem.md), выпуск 3, DL #10; ТЗ, Р2–Р5, Р9).
+
 ### Решение: защита — путь к пользователям, не ветка на хостинге; origin зеркал — GitHub
 
 Брейншторм с владельцем о `branch-protection` при origin в gitolite: ось проверяет, может ли непроверенное дойти

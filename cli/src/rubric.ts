@@ -64,6 +64,8 @@ export interface Rubric {
     supporting_threshold: number;
   };
   levels: Record<LevelName, { name: string; description: string }>;
+  /** Classes of projects: the targets a manifest's `kind` takes instead of each axis's default (Р2, Р3). */
+  kinds?: Record<string, { description?: string; targets?: Record<string, LevelName> }>;
   axes: Axis[];
 }
 

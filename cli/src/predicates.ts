@@ -15,6 +15,7 @@ import {
 import { checkingJobs, ciSystems, ciTaskCalls, mainPushSteps, readWorkflows, shippingJobs, upstream } from './gha.ts';
 import { detectHookFrameworks } from './hooks.ts';
 import { branchRequiresChecks } from './hosting.ts';
+import { deployNotByHand, liveShareCard, trackedFileContains, vercelAfterCi } from './site.ts';
 import { covers, expandTasks, isVocabularyTask, projectTaskCalls } from './vocabulary.ts';
 import { at, isStringList, str } from './narrow.ts';
 
@@ -265,6 +266,23 @@ export const REGISTRY: Record<string, PredicateFn> = {
 
   /** L3: the default branch takes changes only after a check required of everyone — asked of GitHub (docs/tasks/hosting-extension). */
   branch_requires_checks: (_args, ctx) => branchRequiresChecks(ctx),
+
+  // --- the project's class and the path to users (docs/new-project-standard.md, Р2, Р9) ---
+
+  /** The class the manifest names: `[_.vdx] kind = "site"`. */
+  manifest_kind: (args, ctx) => ctx.kind !== undefined && ctx.kind === str(args.kind),
+
+  /** A Deployer recipe runs only from CI on a push to main — by hand it ships a working tree. */
+  deploy_not_by_hand: deployNotByHand,
+
+  /** Vercel deploys only after the checks: from a workflow, or its git deployments are off. */
+  vercel_after_ci: vercelAfterCi,
+
+  /** A pattern in any tracked file outside vendor/ and node_modules/. */
+  tracked_file_contains: trackedFileContains,
+
+  /** The live home page at the manifest's `url`: `check: host` — og:image on the site; `image` — 200 image/png 1200×630. */
+  live_share_card: liveShareCard,
 
   // --- git-hygiene: the hook recognizer (schema 0.3) ---
 

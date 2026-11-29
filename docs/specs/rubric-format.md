@@ -32,6 +32,13 @@ levels:                           # L0..L4 определения
   L3: { name: gated,        description: "..." }
   L4: { name: exemplar,     description: "..." }
 
+kinds:                            # классы проектов (v1.21.0, CLI 0.75): манифест `kind`
+  site:
+    description: "..."
+    targets: { ci: L4, docs: L3 } # цели вместо default_target; override проекта сильнее
+  sandbox:
+    description: "..."            # без targets — цели по умолчанию
+
 axes:                             # массив осей (см. ниже)
   - id: lifecycle-interface
     class: critical
@@ -264,6 +271,17 @@ requires:
 | `config_value` | path, jsonpath, op | значение в JSON/YAML/TOML |
 | `tsc_flag` | name, equals? | флаг в `tsconfig.json` `compilerOptions` |
 | `phpstan_level_at_least` | n | level в `phpstan.neon` |
+| `tracked_file_contains` | pattern | regex в любом файле, который git отслеживает, вне `vendor/` и `node_modules/` (шаблоны в глубине темы CMS); вне git — нет (CLI 0.75) |
+
+Класс проекта и путь к пользователям (CLI 0.75, сет v1.21.0;
+`docs/new-project-standard.md`, Р2, Р4, Р5, Р9):
+
+| Имя | Аргументы | Что проверяет |
+|-----|-----------|---------------|
+| `manifest_kind` | kind | манифест называет класс: `{ manifest_kind: site }` |
+| `deploy_not_by_hand` | — | `deploy.php` запускает workflow на push в main (`dep deploy`, и в шаге с `\|\| true`); иначе «нет» с причиной — выкладка руками выкатывает рабочее дерево |
+| `vercel_after_ci` | — | при `vercel.json` / `.vercel/project.json` — выкладку в Vercel делает workflow или git-выкладка выключена (`git.deploymentEnabled: false`); иначе «нет»: Vercel выкатывает каждый push |
+| `live_share_card` | check: `host` \| `image` | живая главная по `url` манифеста: `host` — `og:image` на хосте сайта, путь любой; `image` — 200 `image/png` 1200×630. Без `url` и при `VDX_OFFLINE=1` — «неизвестно» |
 
 Ось `ci` — сигнал, по файлам GitHub Actions (schema 0.3). У других CI-систем
 (GitLab CI, CircleCI) — «неизвестно»; «нет» из GHA рядом с другой системой —

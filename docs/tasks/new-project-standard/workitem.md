@@ -350,6 +350,35 @@ s02 — только у организации `FriendsOfVoDmAl`.
 разворот 14 репо и сборщик (nas-info, gitolite-admin, remote на станциях, тексты выкладки в
 `docs/deployment.md` сайтов).
 
+### #10 / 2026-11-28 / Выпуск 3: выкладка руками не засчитывается никогда, Vercel — только при защите ветки
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** аудит из `cli/` восьми проектов без `kind` и клонов трёх сайтов с `kind =
+"site"` и `url` (живая проверка карточки); тесты `cli/tests/unit/site-kind.test.ts`.
+**Context:** правило Р9 (DL #7–#9) надо записать предикатами так, чтобы «нет» называло причину;
+цели `kinds.site` — по Р3.
+**Выбор:**
+1. `branch-protection` L3: `all_of[deploy_not_by_hand, any_of[manifest_kind sandbox,
+   branch_requires_checks, all_of[gha_ship_needs_checks, vercel_after_ci]]]`. Выкладка руками
+   (deploy.php, который не запускает CI) выкатывает рабочее дерево — её не спасает и защита
+   ветки. Vercel выкатывает ветку — защита ветки её покрывает, без защиты нужна выкладка из CI.
+   Предикаты положительные (`… → true | { no }`), чтобы «нет» шло в отчёт с причиной: у `not`
+   причина теряется.
+2. «CI запускает выкладку» читает и шаги с `|| true`: шаг выкладки сайтов начинается с `dep
+   deploy:unlock … || true`, и маскировка оси `ci` спрятала бы `dep deploy` (первый прогон дал
+   vorobyev.org и сайту на Grav «по рукам» — поймано сверкой, исправлено, тест).
+3. Цели `kinds.site` — таблица Р3; `site-deploy` и `site-share-card` — supporting, чтобы новые
+   оси не меняли общий уровень проектов без класса (у них оси `excluded`).
+4. `site-share-card` L1 — `tracked_file_contains` (шаблоны в глубине темы CMS), L2/L3 —
+   `live_share_card` по `url`: один дочерний node на запрос, как `hosting.ts`.
+**Why:** сверка — уровни без `kind` сдвинулись только у `branch-protection` и только у проектов,
+чья выкладка ждёт тестов (telegram.vorobyev.name, www.t23b.org, vorobyev.org, сайт на Grav: L2 →
+L4); www.vrbv.us (в `testing` нет тестов) и mediko («deploy.php is run by hand») — нет. С `kind
+= "site"`: сайт на Grav — на стандарте, кроме `code-style` и `shared-infra`; `site-share-card`
+L3 у всех трёх; www.vrbv.us — `site-deploy` L1 (smoke бьёт в главную, не в `/healthz`).
+**Implication:** выпуск — сет v1.21.0, CLI 0.75.0.
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -449,7 +478,11 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 - [ ] Выпуск 3 (ТЗ Р2–Р5): `kind`, `url`, `kinds.site`, оси `site-deploy` и
       `site-share-card` (L2 — по хосту `og:image`, не по пути: поправка к
       Decision Log #4, обещано og-image-generator в `site-share-card-l2-host-outcome`),
-      калибровка целей по трём сайтам (сет minor).
+      калибровка целей по трём сайтам (сет minor). Код, сет и сверка готовы 2026-11-28
+      (Decision Log #10, `cli/src/site.ts`); остаётся: коммит сета с тегом `v1.21.0` (строка
+      владельцу), коммит CLI, `vdx push`, `vdx publish minor` (0.75.0), станции; check:
+      `vdx audit` сайта на Grav из npm-версии с `kind = "site"` в клоне — `site-deploy` L4,
+      `site-share-card` L3.
 - [ ] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
       хук плагина, скилл `vdx:new-project` (плагин — `version` в
       `plugin/.claude-plugin/plugin.json`).

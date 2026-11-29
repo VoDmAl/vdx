@@ -48,6 +48,8 @@ baseline = "github.com/vodmal/vdx-rubric@v0.2.0"
 stack = "php"                        # php | node | python | go | meta | mixed
 primary_language = "PHP"
 primary_subpackage = "api"           # optional: stack-specific предикаты идут в эту папку
+kind = "site"                        # optional: класс проекта — site | sandbox (сет v1.21.0, vdx 0.75)
+url = "https://www.example.org"      # optional: живой сайт — для проверок, что его спрашивают
 verbs = ["up", "down", "build", "test", "check", "fix"]
 
 [_.vdx.shared_infra]
@@ -77,6 +79,14 @@ acknowledged_drift = []              # axis_ids, дрейф осознанно �
 - `baseline` — ссылка на owner-рубрику + версия. Формат `host/owner/repo@tag`
   (как Go modules). Аудит загружает **именно эту** версию (D11).
 - `stack` — общая характеристика; влияет на стек-специфичные оси.
+- `kind` *(optional, vdx 0.75)* — класс проекта (`docs/new-project-standard.md`,
+  Р2). Цели осей берутся из `kinds.<класс>.targets` сета вместо `default_target`
+  (override проекта сильнее), оси класса (`site-deploy`, `site-share-card` у
+  `site`) оцениваются, остальным — `excluded`. `sandbox` — до пользователей ничего
+  не идёт: `branch-protection` защищать нечего. Без `kind` — прежние цели.
+- `url` *(optional, vdx 0.75)* — адрес живого сайта; его читает
+  `live_share_card` (GET главной и картинки, без записи). Без `url` такая проверка
+  — «не проверено», при `VDX_OFFLINE=1` — тоже.
 - `primary_subpackage` *(optional)* — относительный путь до subpackage, в
   котором живёт основной manifest стека (`package.json`/`composer.json`/...).
   Для осей с `applies_to: [<stack>]` evaluator меняет `projectRoot` на эту

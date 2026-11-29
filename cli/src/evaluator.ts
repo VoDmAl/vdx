@@ -16,6 +16,7 @@ const SUGAR_ARG_KEY: Record<string, string> = {
   package_present: 'name',
   git_hook_installed: 'hook',
   phpstan_level_at_least: 'n',
+  manifest_kind: 'kind',
 };
 
 export const COMBINATORS = ['all_of', 'any_of', 'at_least_n_of', 'not'] as const;

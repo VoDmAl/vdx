@@ -12,6 +12,10 @@ export interface VdxManifest {
   stack?: string;
   primary_language?: string;
   primary_subpackage?: string;
+  /** The project's class: `site`, `sandbox` (docs/new-project-standard.md, Р2). */
+  kind?: string;
+  /** The live site, for the checks that ask it (Р5). */
+  url?: string;
   verbs?: string[];
   shared_infra?: {
     provider?: string;

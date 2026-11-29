@@ -82,6 +82,18 @@ function leaf(name: string, args: Args): string {
       return `pre-commit or pre-push calls ${tasksList(args)}`;
     case 'git_hook_covers_ci':
       return 'pre-push calls every task CI calls';
+    case 'manifest_kind':
+      return `\`kind = "${text(args.kind)}"\` in the manifest`;
+    case 'deploy_not_by_hand':
+      return 'deploy.php run by a workflow on a push to main, not by hand';
+    case 'vercel_after_ci':
+      return 'Vercel deploying from a workflow after the checks, not on every push';
+    case 'tracked_file_contains':
+      return `a tracked file containing /${text(args.pattern)}/`;
+    case 'live_share_card':
+      return args.check === 'host'
+        ? "the home page's og:image served by the site itself (url in the manifest)"
+        : "the home page's og:image answering 200 image/png 1200×630 (url in the manifest)";
     default:
       return Object.keys(args).length > 0 ? `${name} ${JSON.stringify(args)}` : name;
   }

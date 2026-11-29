@@ -11,7 +11,7 @@ schema_version: "0.3"
 
 metadata:
   name: vdx-rubric-vodmal
-  version: "1.20.1"
+  version: "1.21.0"
   description: "Personal maturity rubric for multi-stack projects (vodmal)"
   owner: vodmal
   homepage: "https://github.com/vodmal/vdx-rubric"
@@ -26,6 +26,34 @@ levels:
   L2: { name: testable,     description: "Тесты есть; единый словарь up/test/build" }
   L3: { name: gated,        description: "Статанализ + стиль; CI зовёт словарь проекта; main на хостинге принимает только проверенное" }
   L4: { name: exemplar,     description: "Полная глубина: хуки повторяют CI, mock-инфра, observability, версионированная общая инфра" }
+
+# v1.21.0: классы проектов — `[_.vdx] kind` в манифесте (vdx new-project-standard, Р2, Р3;
+# читает vdx 0.75). Цели класса заменяют default_target осей, override проекта — сильнее.
+# Цель оси у site — лучшее, что на 2026-11-28 уже есть хотя бы у одного сайта семьи
+# (сайт на Grav, vorobyev.org, www.vrbv.us): требование, которое сосед показал выполнимым.
+kinds:
+  site:
+    description: "Сайт: выкладка, которая проверяет себя, карточка превью ссылок"
+    targets:
+      lifecycle-interface: L2
+      tests: L1
+      static-analysis: L1
+      ci: L4
+      branch-protection: L4
+      reproducibility: L4
+      code-style: L1
+      dependency-hygiene: L1
+      secrets-config: L2
+      git-hygiene: L1
+      observability: L3
+      docs: L3
+      mock-infra: L1
+      shared-infra: L1
+      shared-infra-drift: L1
+      site-deploy: L4
+      site-share-card: L3
+  sandbox:
+    description: "До пользователей ничего не идёт — решения задач, штабы, черновики: защищать нечего"
 
 axes:
 
@@ -58,6 +86,7 @@ axes:
               - has_task: test
               - has_task: check
               - has_task: fix
+        hint: "задачи mise над скриптами проекта — vdx init пишет их из того, что есть"
       L3:
         # v1.4.0: up/down — глаголы приложения. Библиотека (lib-intent, D12)
         # выпускается, а не поднимается: от неё L3 требует только остальные четыре.
@@ -181,6 +210,7 @@ axes:
             weight: 0.5
             predicate: { package_present: { name: tomasvotruba/type-coverage, ecosystem: composer } }
         level_thresholds: { L4: 0.85, L3: 0.65, L2: 0.35, L1: 0.10 }
+        hint: "phpstan (или mago analyse) со строгими правилами — образец phpstan.neon telegram.vorobyev.name"
       node:
         flags:
           - id: tsc_strict
@@ -244,11 +274,13 @@ axes:
         requires:
           gha_tests_on_push:
             pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+        hint: "тесты на каждый push в main/master, без || true — образец .github/workflows/deploy.yml vorobyev.org"
       # Паритет: CI вызывает задачи проекта check и test (или check:* / test:*)
       # через его раннер — то же, что человек и агент запускают локально.
       L3:
         requires:
           gha_runs_tasks: { tasks: [check, test] }
+        hint: "CI зовёт задачи проекта check и test (composer check, mise run test) — то же, что локально"
       # Ширина или конвейер: проверяющая задача идёт по matrix, либо всё, что CI
       # выкладывает или выпускает (deploy/release/publish), ждёт её через needs:.
       L4:
@@ -261,21 +293,33 @@ axes:
 
   - id: branch-protection
     class: critical
-    description: "Основная ветка на хостинге принимает изменения только после обязательной проверки"
+    description: "Каждый путь к пользователям ждёт проверки, обязательной для всех"
     storage: level
     default_target: L4
-    fact_sources: [hosting API]
+    fact_sources: [hosting API, .github/workflows/, deploy.php, vercel.json]
     # Гейт — свойство L3 общей лестницы; ниже ось ничего не требует и уровень
-    # не ограничивает. Знает о защите только хостинг: vdx спрашивает GitHub
-    # (с CLI 0.29), GitLab (0.33) и Bitbucket Server (0.34), у другого хостинга
-    # L3 — «неизвестно» с причиной. L4 — позже: force-push, удаление ветки,
-    # ревью (как Branch-Protection у Scorecard).
+    # не ограничивает. v1.21.0 (vdx new-project-standard, Р9; DL #7–#9): не «защищена
+    # ли ветка на хостинге», а «может ли непроверенное дойти до пользователей», для
+    # всех проектов. Выкладка руками (deploy.php без CI) не засчитывается никогда —
+    # она выкатывает рабочее дерево, не ветку. Дальше — одно из: `kind = "sandbox"`
+    # (до пользователей ничего не идёт), защита ветки хостингом (GitHub с CLI 0.29,
+    # GitLab 0.33, Bitbucket Server 0.34; другой хостинг — «неизвестно»), выкладка
+    # через CI после проверок (`needs:`), и Vercel не выкатывает мимо неё.
     levels:
       L1: { not_required: true }
       L2: { not_required: true }
       L3:
         requires:
-          branch_requires_checks: {}
+          all_of:
+            - deploy_not_by_hand: {}
+            - any_of:
+                - manifest_kind: sandbox
+                - branch_requires_checks: {}
+                - all_of:
+                    - gha_ship_needs_checks:
+                        pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+                    - vercel_after_ci: {}
+        hint: "выкладка через CI ждёт тестов (needs:) и не идёт руками, или ветку защищает хостинг; kind = \"sandbox\" в манифесте, если до пользователей ничего не идёт"
       L4: { not_required: true }
 
   # =========================================================================
@@ -503,6 +547,7 @@ axes:
             - package_present: { name: sentry/sentry-symfony, ecosystem: composer, anywhere: true }
             - package_present: { name: '@sentry/node',        ecosystem: npm,      anywhere: true }
             - package_present: { name: '@sentry/browser',     ecosystem: npm,      anywhere: true }
+        hint: "Sentry SDK; учётку и DSN заводит владелец — письмо штабу проекта (echelon hq <корень>), протокол «Sentry для сайта»"
       L4:
         requires:
           any_of:
@@ -530,6 +575,7 @@ axes:
             - any_of:
                 - has_file: CHANGELOG.md
                 - has_file: PROJECT_CHANGELOG.md
+        hint: "CLAUDE.md (или AGENTS.md) и PROJECT_CHANGELOG.md"
       L4:
         requires:
           any_of:
@@ -699,3 +745,65 @@ axes:
                 - config_value: { path: package.json, jsonpath: "homepage",      op: present }
                 - config_value: { path: package.json, jsonpath: "bugs",          op: present }
             - config_value: { path: composer.json, jsonpath: "extra.publish", op: present }
+
+  # =========================================================================
+  # SITE — v1.21.0, только у `kind = "site"` (vdx new-project-standard, Р4, Р5)
+  # =========================================================================
+
+  - id: site-deploy
+    class: supporting
+    description: "Выкладка, которая проверяет себя: рецепт → smoke /healthz → откат → только после проверок"
+    applies_when: { manifest_kind: site }
+    storage: level
+    default_target: L4
+    fact_sources: [deploy.php, .github/workflows/]
+    levels:
+      L1:
+        requires:
+          any_of:
+            - has_file: deploy.php
+            - has_file: Capfile
+            - has_file: fly.toml
+            - has_file: netlify.toml
+            - has_file: vercel.json
+        hint: "рецепт выкладки в репо — Deployer, как deploy.php vorobyev.org"
+      L2:
+        requires:
+          file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "(healthz|readyz|/health\\b)" }
+        hint: "после переключения релиза рецепт бьёт в /healthz живого сайта — задача app:smoke-test в deploy.php vorobyev.org"
+      L3:
+        requires:
+          file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "rollback" }
+        hint: "провал smoke-теста откатывает релиз (deploy:rollback) — deploy.php vorobyev.org"
+      L4:
+        requires:
+          gha_ship_needs_checks:
+            pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+        hint: "задача выкладки ждёт тестов через needs: — .github/workflows/deploy.yml vorobyev.org"
+
+  - id: site-share-card
+    class: supporting
+    description: "Карточка превью ссылок 1200×630: теги на странице, картинку отдаёт сам сайт, живая проверка"
+    applies_when: { manifest_kind: site }
+    storage: level
+    default_target: L3
+    fact_sources: [tracked templates, the live site (url in the manifest)]
+    # L2 — по хосту og:image, не по пути: у www.t23b.org подписанный /og-image?…,
+    # у других /og/…png, иногда с ?v=<хеш> (письмо og-image-generator
+    # site-share-card-l2-host, 2026-11-28). Запасная картинка при отказе генератора
+    # живой проверкой не видна — она в hint.
+    levels:
+      L1:
+        requires:
+          all_of:
+            - tracked_file_contains: { pattern: "og:image:width" }
+            - tracked_file_contains: { pattern: "og:image:height" }
+        hint: "og:image с og:image:width и og:image:height в шаблоне страницы — app/x-page-meta.view.php vorobyev.org; маршрут генератора — письмом og-image-generator"
+      L2:
+        requires:
+          live_share_card: { check: host }
+        hint: "картинку отдаёт сам сайт: берёт PNG у генератора запросом с сервера, хранит, при отказе — запасная (app/OgImageController.php vorobyev.org); адрес сайта — url в манифесте"
+      L3:
+        requires:
+          live_share_card: { check: image }
+        hint: "og:image главной отвечает 200 image/png 1200×630; генератор — og-image-generator-vodmal.vercel.app/api/<сайт>/default"

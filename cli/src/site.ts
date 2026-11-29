@@ -1,0 +1,199 @@
+/**
+ * Predicates of the site standard and of the path to users
+ * (docs/new-project-standard.md, Р4, Р5, Р9):
+ *
+ * - `deploy_not_by_hand` — a Deployer recipe that no workflow on a push to main
+ *   runs ships the working tree of whoever runs it, not a checked commit;
+ * - `vercel_after_ci` — Vercel's git integration deploys every push unless a
+ *   workflow does the deploy after the checks (or git deployments are off);
+ * - `tracked_file_contains` — a pattern in any file git tracks, outside
+ *   vendor/ and node_modules/ (templates live deep in a theme);
+ * - `live_share_card` — the home page at the manifest's `url`: its og:image is
+ *   served by the site itself (`host`), and answers 200 image/png 1200×630
+ *   (`image`). Reads only; offline or without `url` — not checked.
+ */
+import { execFileSync } from 'node:child_process';
+import { fileExists, readJson, type Ctx } from './facts.ts';
+import { readWorkflows } from './gha.ts';
+import { at, str } from './narrow.ts';
+import type { Args, No, Unknown, Verdict } from './predicates.ts';
+
+/**
+ * Every step of the workflows a push to main starts — masked ones too: "does CI run
+ * the deploy" is not "does its failure fail the job" (`dep deploy:unlock … || true`
+ * opens the sites' deploy step).
+ */
+function mainPushStepsAll(ctx: Ctx): Array<{ run?: string; uses?: string }> {
+  return readWorkflows(ctx)
+    .filter((wf) => wf.pushesMain)
+    .flatMap((wf) => wf.jobs.flatMap((j) => j.steps));
+}
+
+function ciCommands(ctx: Ctx): string {
+  return mainPushStepsAll(ctx)
+    .map((s) => s.run ?? '')
+    .join('\n');
+}
+
+function ciUses(ctx: Ctx): string {
+  return mainPushStepsAll(ctx)
+    .map((s) => s.uses ?? '')
+    .join('\n');
+}
+
+export function deployNotByHand(_args: Args, ctx: Ctx): true | No {
+  if (!fileExists(ctx, 'deploy.php')) return true;
+  if (/\bdep\s+deploy\b/.test(ciCommands(ctx))) return true;
+  return { no: 'deploy.php is run by hand: no workflow on a push to main runs `dep deploy`' };
+}
+
+const VERCEL_CONFIGS = ['vercel.json', '.vercel/project.json', 'apps/web/vercel.json'];
+
+export function vercelAfterCi(_args: Args, ctx: Ctx): true | No {
+  const config = VERCEL_CONFIGS.find((f) => fileExists(ctx, f));
+  if (!config) return true;
+  if (at(readJson(ctx, config), 'git', 'deploymentEnabled') === false) return true;
+  if (/\bvercel\b[^\n]*\b(deploy|--prod)\b/.test(ciCommands(ctx)) || /vercel-action/.test(ciUses(ctx))) return true;
+  return { no: `Vercel deploys every push (${config}), not after the checks` };
+}
+
+export function trackedFileContains(args: Args, ctx: Ctx): boolean {
+  const pattern = str(args.pattern);
+  if (!pattern) return false;
+  try {
+    execFileSync(
+      'git',
+      [
+        '-C',
+        ctx.projectRoot,
+        'grep',
+        '-q',
+        '-I',
+        '-E',
+        pattern,
+        '--',
+        '.',
+        ':(exclude,glob)**/vendor/**',
+        ':(exclude,glob)**/node_modules/**',
+      ],
+      { stdio: ['ignore', 'ignore', 'ignore'] },
+    );
+    return true;
+  } catch {
+    // exit 1 — no match; outside git — nothing tracked
+    return false;
+  }
+}
+
+// --- the live share card ---
+
+export interface PageProbe {
+  status: number;
+  /** The address after redirects: its host is the site's. */
+  url: string;
+  html: string;
+}
+
+export interface ImageProbe {
+  status: number;
+  type: string;
+  width?: number;
+  height?: number;
+}
+
+/** The og:image of a page, absolute; null when it has none. */
+function ogImage(page: PageProbe): string | null {
+  for (const tag of page.html.match(/<meta\b[^>]*>/gi) ?? []) {
+    if (!/\bproperty\s*=\s*["']og:image["']/i.test(tag)) continue;
+    const content = tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!content) continue;
+    try {
+      return new URL(content.replace(/&amp;/g, '&'), page.url).href;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** What the live answers say for `check`; `image` is the probe of the og:image, when one was asked. */
+export function judgeShareCard(check: string, page: PageProbe, image: ImageProbe | null): true | No {
+  if (page.status !== 200) return { no: `the home page answered ${page.status}` };
+  const og = ogImage(page);
+  if (!og) return { no: 'the home page has no og:image' };
+  if (check === 'host') {
+    const site = new URL(page.url).host;
+    const pic = new URL(og).host;
+    return pic === site ? true : { no: `og:image is on ${pic}, the site is ${site}` };
+  }
+  if (!image) return { no: `og:image ${og} was not asked` };
+  if (image.status !== 200) return { no: `og:image ${og} answered ${image.status}` };
+  if (!image.type.startsWith('image/png')) return { no: `og:image ${og} is ${image.type || 'no type'}, not image/png` };
+  if (image.width !== 1200 || image.height !== 630) {
+    return { no: `og:image ${og} is ${image.width ?? '?'}×${image.height ?? '?'}, not 1200×630` };
+  }
+  return true;
+}
+
+// A child node does the request: the audit is synchronous and fetch is not (as hosting.ts).
+const PROBE = `
+const [mode, target] = process.argv.slice(1);
+try {
+  const r = await fetch(target, { redirect: 'follow', headers: { 'user-agent': 'vdx-audit' }, signal: AbortSignal.timeout(15000) });
+  if (mode === 'page') {
+    const html = (await r.text()).slice(0, 1 << 20);
+    process.stdout.write(JSON.stringify({ status: r.status, url: r.url, html }));
+  } else {
+    const b = Buffer.from(await r.arrayBuffer());
+    const png = b.length >= 24 && b.toString('latin1', 1, 4) === 'PNG';
+    process.stdout.write(JSON.stringify({ status: r.status, type: r.headers.get('content-type') ?? '',
+      ...(png ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : {}) }));
+  }
+} catch (e) {
+  process.stdout.write(JSON.stringify({ error: String(e?.cause?.code ?? e?.cause?.message ?? e?.message ?? e) }));
+}
+`;
+
+function probe(mode: 'page' | 'image', target: string): unknown {
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', PROBE, mode, target], {
+    encoding: 'utf8',
+    timeout: 25_000,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 4 << 20,
+  });
+  return JSON.parse(out);
+}
+
+/** The live probes of the site, once per context; unknown with the reason when they cannot be had. */
+function liveProbes(ctx: Ctx): { page: PageProbe; image: ImageProbe | null } | Unknown {
+  const key = 'site:live';
+  if (ctx.cache.has(key)) return ctx.cache.get(key) as { page: PageProbe; image: ImageProbe | null } | Unknown;
+  let result: { page: PageProbe; image: ImageProbe | null } | Unknown;
+  try {
+    const page = probe('page', ctx.url!);
+    const err = str(at(page, 'error'));
+    if (err) {
+      result = { unknown: `the site did not answer: ${err}` };
+    } else {
+      const p = page as PageProbe;
+      const og = p.status === 200 ? ogImage(p) : null;
+      const img = og ? probe('image', og) : null;
+      const imgErr = img ? str(at(img, 'error')) : undefined;
+      result = imgErr
+        ? { unknown: `og:image did not answer: ${imgErr}` }
+        : { page: p, image: img as ImageProbe | null };
+    }
+  } catch (e) {
+    result = { unknown: `the site was not asked: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}` };
+  }
+  ctx.cache.set(key, result);
+  return result;
+}
+
+export function liveShareCard(args: Args, ctx: Ctx): Verdict {
+  if (!ctx.url) return { unknown: 'no url in the manifest ([_.vdx] url) — the live site is not known' };
+  if (process.env.VDX_OFFLINE) return { unknown: 'VDX_OFFLINE is set — the site was not asked' };
+  const live = liveProbes(ctx);
+  if ('unknown' in live) return live;
+  return judgeShareCard(str(args.check) ?? 'image', live.page, live.image);
+}

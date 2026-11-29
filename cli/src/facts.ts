@@ -15,6 +15,10 @@ export interface Ctx {
    * subpackage for an axis evaluated in a root without a stack manifest of its own.
    */
   fallbackRoot?: string;
+  /** The project's class from the manifest (`site`, `sandbox`), for `manifest_kind`. */
+  kind?: string;
+  /** The live site from the manifest, for the checks that ask it. */
+  url?: string;
 }
 
 /** Names in `dir`, read once per context; none when it cannot be read. */
