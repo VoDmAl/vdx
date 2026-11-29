@@ -403,6 +403,21 @@ L3 у всех трёх; www.vrbv.us — `site-deploy` L1 (smoke бьёт в г�
 класса — слово владельца «audit должен форситься в новом проекте».
 **Implication:** выпуск — CLI 0.76.0, плагин 0.16.0 (хук и скилл).
 
+### #12 / 2026-11-29 / Выпуск 5 — сейчас, письмами штабам: сайты получают `kind = "site"`
+
+**Source:** owner
+**Basis:** user-stated
+**Basis-detail:** ответ владельца в этой сессии: «Да» на вопрос «Переводить ли сайты сейчас?» с
+вариантами (a) сейчас, одним письмом infra-hq (он раздаёт агентам сайтов), mediko — через
+mediko-hq; (b) после разворота зеркала; (c) пока не переводить; рекомендация — (a).
+**Context:** выпуск 4 вышел (CLI 0.76.0); `kind` делает хук громким для сайта, пока оси ниже целей.
+**Выбор:** (a). Штабы по `echelon hq`: infra-hq — vorobyev.org, www.vrbv.us, mkrivosheeva.ru,
+vorobyev.name; t23b-program — www.t23b.org; mediko-hq — mediko. telegram.vorobyev.name — бот, не
+сайт: класса ему нет, не переводится.
+**Why:** стандарт от разворота не зависит; с `kind` агенты сайтов видят «What next» каждую
+сессию.
+**Implication:** три письма (infra-hq, t23b-program, mediko-hq); итоги — Next actions.
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -526,9 +541,15 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       подтянул) — when: обновление маркетплейса на станции; check: каталог
       `~/.claude/plugins/cache/vodmal-claude-code-marketplace/vdx/0.16.0` и новая сессия в
       пустом репо со строкой хука.
-- [ ] Выпуск 5: перевод действующих сайтов на стандарт (`vdx init --kind site`
+- [x] Выпуск 5: перевод действующих сайтов на стандарт (`vdx init --kind site`
       их агентами), mediko — через mediko-hq — when: слово владельца после
-      выпуска 4.
+      выпуска 4. **Слово 2026-11-29 — «Да»** (Decision Log #12); письма ушли: `infra-hq/sites-onto-standard`
+      (vorobyev.org, www.vrbv.us, mkrivosheeva.ru, vorobyev.name), `t23b-program/t23b-onto-site-standard`,
+      `mediko-hq/mediko-onto-site-standard`; сессии intercom трёх штабов подняты.
+- [ ] Итоги штабов на перевод сайтов: что `kind = "site"` стоит в манифестах (infra-hq — четыре
+      сайта, t23b-program — www.t23b.org, mediko-hq — mediko или ответ «стандарт под WordPress не
+      подходит» — тогда свой класс в сете) — when: их письма, срока нет; check: `/vdm:intercom check`,
+      затем `vdx audit --check` в каждом репо сайта — строка «below the `site` standard» или тишина.
 - [x] ТЗ, § «Открыто»: что защищать у origin в gitolite (`branch-protection`
       сайта) — к выпуску 3. **Решено 2026-11-28** (Decision Log #7–#9); ТЗ, Р9. Брейншторм с владельцем 2026-11-28 (brainstorm + grill),
       факты: у 15 из 31 репо gitolite хук `github-mirror-organization` (`git push
