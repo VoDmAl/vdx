@@ -34,6 +34,8 @@ export function reportMarkdown(r: AuditResult): string {
   lines.push(`# vdx audit report`);
   lines.push('');
   lines.push(`- **Baseline**: \`${r.baseline}\``);
+  const scored = scoredWithLine(r);
+  if (scored) lines.push(scored);
   lines.push(`- **Stack**: \`${r.stack}\``);
   lines.push(`- **Achieved level**: **${r.achieved_level}**`);
   lines.push('');
@@ -45,6 +47,21 @@ export function reportMarkdown(r: AuditResult): string {
     const cls = a.class === 'critical' ? '**C**' : 's';
     const drift = a.suppressed ? '— suppressed —' : `${SYMBOL[a.drift_kind] ?? ''} ${a.drift_kind}`;
     lines.push(`| \`${a.axis_id}\` | ${cls} | ${achievedCell(a)} | ${a.target} | ${drift} |`);
+  }
+
+  const next = r.per_axis
+    .filter((a) => a.next && !a.suppressed && a.drift_kind !== 'excluded')
+    .sort((a, b) => (a.class === b.class ? 0 : a.class === 'critical' ? -1 : 1));
+  if (next.length > 0) {
+    lines.push('');
+    lines.push(`## What next`);
+    lines.push('');
+    lines.push(`The next level of each axis below its target, and what it takes.`);
+    lines.push('');
+    for (const a of next) {
+      const n = a.next!;
+      lines.push(`- \`${a.axis_id}\` ${n.level}: ${n.requires}${n.hint ? ` — ${n.hint}` : ''}`);
+    }
   }
 
   const notMet = r.per_axis.filter((a) => a.not_met && !a.suppressed && a.drift_kind !== 'excluded');
@@ -92,6 +109,34 @@ export function reportMarkdown(r: AuditResult): string {
   }
 
   return lines.join('\n') + '\n';
+}
+
+const VERSION_AT_END = /@v?(\d+)\.(\d+)\.(\d+)$/;
+
+/**
+ * The header line when the levels come from another version of the set than the
+ * manifest names (Р7): the report says which, and what to write or update.
+ */
+function scoredWithLine(r: AuditResult): string | null {
+  if (!r.scored_with) return null;
+  const m = r.baseline.match(VERSION_AT_END);
+  if (!m) {
+    return r.baseline.startsWith('file://')
+      ? `- **Scored with**: set v${r.scored_with} — no manifest names a baseline: \`vdx init\``
+      : `- **Scored with**: set v${r.scored_with}`;
+  }
+  const pinned = `${m[1]}.${m[2]}.${m[3]}`;
+  if (pinned === r.scored_with) return null;
+  const cmp = (a: string, b: string): number => {
+    const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+    for (let i = 0; i < 3; i++) if (x![i] !== y![i]) return (x![i] ?? 0) - (y![i] ?? 0);
+    return 0;
+  };
+  if (cmp(pinned, r.scored_with) > 0) {
+    return `- **Scored with**: set v${r.scored_with} — the manifest names v${pinned}, newer than this vdx carries: \`npm update -g @vodmal/vdx-cli\``;
+  }
+  const raised = r.baseline.replace(VERSION_AT_END, `@v${r.scored_with}`);
+  return `- **Scored with**: set v${r.scored_with} — the manifest names v${pinned}; in mise.toml: \`baseline = "${raised}"\``;
 }
 
 /** `L1`, `— (L3 ?)` for an axis that asks nothing below an unchecked L3, `L1 · L2 ?`, `L2 ⚑` with a clone note. */

@@ -6,6 +6,11 @@ import { evalPredicate } from './evaluator.ts';
 import type { Override, VdxManifest } from './manifest.ts';
 import { evalAxisDetailed, projectLevel, type AxisResult } from './scoring.ts';
 import { cloneCheck } from './clone-checks.ts';
+import { nextStep } from './next-step.ts';
+
+/** An axis for stacks, in a project whose stack vdx does not know: not checked, and the way out (Р8). */
+const STACK_UNKNOWN = 'stack unknown — the axis is for stacks';
+const NAME_THE_STACK = 'the stack in the manifest: vdx init --stack <php|node|go|python|meta>';
 
 function levelToInt(L: LevelName): number {
   return parseInt(L.slice(1), 10);
@@ -19,6 +24,8 @@ export interface AuditResult {
   overrides: Override[];
   expired_overrides: string[];
   primary_subpackage?: string;
+  /** `metadata.version` of the rubric the levels come from; the manifest's baseline may name another. */
+  scored_with?: string;
 }
 
 /**
@@ -120,6 +127,23 @@ export function audit(
       continue;
     }
     const evalCtx = axis.applies_to ? subpackageCtx : rootCtx;
+    // A library-only axis (applies_when) stays excluded in a project that is no library, stack or not.
+    if (
+      axis.applies_to &&
+      evalCtx.stack === 'unknown' &&
+      !(axis.applies_when && !evalPredicate(axis.applies_when, evalCtx))
+    ) {
+      perAxis.push({
+        axis_id: axis.id,
+        class: axis.class,
+        achieved: 'L0',
+        target: (overrideByAxis.get(axis.id)?.target as LevelName) ?? axis.default_target,
+        drift_kind: 'gap',
+        unknown: { level: 'L1', reason: STACK_UNKNOWN },
+        next: { level: 'L1', requires: NAME_THE_STACK },
+      });
+      continue;
+    }
     if (axis.applies_to && !axis.applies_to.includes(evalCtx.stack)) {
       perAxis.push({
         axis_id: axis.id,
@@ -160,6 +184,10 @@ export function audit(
     if (not_required) entry.not_required = not_required;
     if (unknown) entry.unknown = unknown;
     if (not_met) entry.not_met = not_met;
+    if (drift === 'gap') {
+      const next = nextStep(axis, evalCtx, achieved);
+      if (next) entry.next = next;
+    }
     if (axis.clone_check) {
       const c = cloneCheck(axis.clone_check, ctx.projectRoot);
       if (c && c.status !== 'ok') entry.note = c.remedy ? `${c.message} → ${c.remedy}` : c.message;
@@ -176,6 +204,7 @@ export function audit(
     per_axis: perAxis,
     overrides,
     expired_overrides: expired,
+    scored_with: rubric.metadata.version,
   };
   if (subpackagePath) result.primary_subpackage = subpackagePath;
   return result;

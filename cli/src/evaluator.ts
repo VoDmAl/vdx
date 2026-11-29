@@ -20,6 +20,20 @@ const SUGAR_ARG_KEY: Record<string, string> = {
 
 export const COMBINATORS = ['all_of', 'any_of', 'at_least_n_of', 'not'] as const;
 
+/** A leaf predicate as a call — `{ has_task: "up" }` and `{ fn: has_task, args: … }` alike; null for a combinator. */
+export function leafCall(p: Predicate): { name: string; args: Args } | null {
+  if (!isDict(p)) return null;
+  if ((COMBINATORS as readonly string[]).some((c) => c in p)) return null;
+  if ('fn' in p) return { name: String(p['fn']), args: isDict(p['args']) ? p['args'] : {} };
+  const keys = Object.keys(p);
+  if (keys.length !== 1) return null;
+  const name = keys[0]!;
+  const value = p[name];
+  if (isDict(value)) return { name, args: value };
+  const argKey = SUGAR_ARG_KEY[name];
+  return { name, args: argKey ? { [argKey]: value } : { value } };
+}
+
 /** The first unknown among verdicts, for the reason a combination cannot be decided. */
 function firstUnknown(vs: Verdict[]): Unknown | undefined {
   return vs.find(isUnknown);

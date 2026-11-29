@@ -20,6 +20,8 @@ interface Flag {
 interface StackImpl {
   flags?: Flag[];
   level_thresholds?: Partial<Record<LevelName, number>>;
+  /** How to raise the axis on this stack — `vdx audit` prints it under "What next" (new-project-standard, Р1). */
+  hint?: string;
 }
 
 export interface Axis {
@@ -35,7 +37,7 @@ export interface Axis {
    * counts as met for the overall level, and the report does not show it as
    * an achievement.
    */
-  levels?: Partial<Record<LevelName, { requires?: Predicate; not_required?: boolean }>>;
+  levels?: Partial<Record<LevelName, { requires?: Predicate; not_required?: boolean; hint?: string }>>;
   stack_implementations?: Record<string, StackImpl>;
   applies_to?: string[];
   applies_when?: Predicate;

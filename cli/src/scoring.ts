@@ -2,6 +2,7 @@ import type { Axis, LevelName, Rubric } from './rubric.ts';
 import type { Ctx } from './facts.ts';
 import { evalPredicate, evalVerdict, isUnknown } from './evaluator.ts';
 import { isNo } from './predicates.ts';
+import type { NextStep } from './next-step.ts';
 
 const LEVELS: LevelName[] = ['L1', 'L2', 'L3', 'L4'];
 
@@ -23,6 +24,8 @@ export interface AxisResult {
   not_met?: { level: LevelName; reason: string };
   /** A clone check printed next to the axis; does not change the level. */
   note?: string;
+  /** Below its target: the next level and what it requires (docs/new-project-standard.md, Р1). */
+  next?: NextStep;
 }
 
 export interface AxisEvaluation {

@@ -37,6 +37,6 @@ run = "npm --prefix cli run fix"
 # Манифест vdx — в [_.vdx]: таблицу [_] mise не читает (D4, vdx 0.26+).
 [_.vdx]
 schema_version = "0.2"
-baseline = "github.com/VoDmAl/vdx-rubric-vodmal@v1.5.0"
+baseline = "github.com/VoDmAl/vdx-rubric-vodmal@v1.20.1"
 stack = "meta"
 verbs = ["build", "test", "check", "fix"]

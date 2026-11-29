@@ -45,7 +45,8 @@ evaluator.ts   дерево предиката: any_of / all_of / at_least_n_of 
 predicates.ts  реестр предикатов: факт → true | false | { no } | unknown
 facts.ts       чтение проекта: файлы, JSON / YAML / TOML, задачи, стек; кеш на контекст
 scoring.ts     уровень оси и общий уровень (критичные + 80 % вспомогательных)
-report.ts      markdown, ansi, json
+report.ts      markdown, ansi, json; шапка — каким сетом оценено (`scored_with`)
+next-step.ts   «What next»: следующий уровень оси ниже цели — недостающее словами и `hint`
 ```
 
 Аудит читает сет из пакета (`rubric/vdx-rubric.yaml`), или из `--rubric`, или из

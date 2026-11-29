@@ -119,6 +119,23 @@ levels:
 `unknown` — `{ level, reason }`, `not_met` — `{ level, reason }` у «нет» с
 причиной.
 
+**`hint` — как поднять ось** (CLI 0.74+, `docs/new-project-standard.md`, Р1).
+Необязательная строка на уровне (`levels.<L>.hint`) и у реализации стека
+флаговой оси (`stack_implementations.<stack>.hint`). Для каждой оси ниже цели
+`vdx audit` называет следующий уровень и что он требует — словами и только
+недостающее: у `all_of` — невыполненные ветки, у `at_least_n_of` — сколько ещё
+и каких, у флаговой оси — нужную долю веса и недостающие флаги. Следом —
+`hint`: как сделать, на какой репо смотреть, кому писать, если шаг вне
+репозитория. Отчёт — раздел «What next», JSON — `per_axis[].next: { level,
+requires, hint? }`. Старый vdx поле пропускает.
+
+```yaml
+levels:
+  L3:
+    requires: { ... }
+    hint: "smoke /healthz после переключения релиза, откат при провале — образец vorobyev.org deploy.php"
+```
+
 **`clone_check` — свойство клона рядом с осью.** Включены ли хуки в этом клоне
 — не уровень: тот же репо и тот же тег дали бы разный отчёт по клонам. Ось
 называет проверку (`git-hooks`), `vdx audit` печатает её результат пометкой
@@ -157,6 +174,12 @@ excluded, а не лживым L0.
 - Не пересекается с `suppress` из `.vdx-overrides.yml` (применяются независимо).
 - Override в `.vdx-overrides.yml` с явным `target` НЕ обходит `applies_to`:
   axis всё равно `excluded` если stack не в списке.
+- **Стек `unknown` — «не проверено», не `excluded`** (CLI 0.74+,
+  `docs/new-project-standard.md`, Р8): ось с `applies_to` получает `gap`,
+  `unknown: { level: L1, reason: "stack unknown …" }` и в общем уровне
+  считается невыполненной. Иначе чем моложе проект, тем меньше audit с него
+  спрашивал бы. Ось, чей `applies_when` ложен (`release-artifact` у
+  не-библиотеки), остаётся `excluded` и при неизвестном стеке.
 
 ### `applies_when` — predicate-фильтр (v0.3.1+)
 

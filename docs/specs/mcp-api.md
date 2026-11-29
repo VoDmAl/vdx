@@ -62,14 +62,18 @@ input: {
   format?: "json" | "markdown"       // default: json
 }
 output: {
-  baseline: string,                  // фактически использованная версия
+  baseline: string,                  // baseline из манифеста (или file:// рубрики)
+  scored_with?: string,              // metadata.version сета, которым оценено (CLI 0.74+)
   achieved_level: string,            // "L0".."L4"
   per_axis: Array<{
     axis_id: string,
     class: "critical" | "supporting",
     achieved: string,                // "L0".."L4"
     target: string,                  // из рубрики (после override)
-    drift_kind: "aligned" | "gap" | "over",
+    drift_kind: "aligned" | "gap" | "over" | "excluded",
+    unknown?: { level: string, reason: string },  // не проверено — уровень остановлен
+    not_met?: { level: string, reason: string },  // «нет» с причиной
+    next?: { level: string, requires: string, hint?: string },  // ниже цели: что дальше (CLI 0.74+)
     evidence: Array<{
       predicate: string,
       result: boolean,
