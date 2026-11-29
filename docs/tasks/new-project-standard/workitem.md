@@ -550,6 +550,11 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       сайта, t23b-program — www.t23b.org, mediko-hq — mediko или ответ «стандарт под WordPress не
       подходит» — тогда свой класс в сете) — when: их письма, срока нет; check: `/vdm:intercom check`,
       затем `vdx audit --check` в каждом репо сайта — строка «below the `site` standard» или тишина.
+      2026-11-29 21:51Z — первый итог, mediko-hq (`mediko-onto-site-standard-outcome`): передали
+      агенту mediko (`mediko/site-standard-vdx-init`), `init` — по слову владельца; «стандарт под
+      WordPress не подходит» mediko напишет vdx напрямую (`--reply-to` на бриф); CI — первый пункт
+      audit — mediko не начинает без слова владельца, план идёт через mediko-hq. Ждём: infra-hq,
+      t23b-program, ответ mediko, если будет.
 - [x] ТЗ, § «Открыто»: что защищать у origin в gitolite (`branch-protection`
       сайта) — к выпуску 3. **Решено 2026-11-28** (Decision Log #7–#9); ТЗ, Р9. Брейншторм с владельцем 2026-11-28 (brainstorm + grill),
       факты: у 15 из 31 репо gitolite хук `github-mirror-organization` (`git push
