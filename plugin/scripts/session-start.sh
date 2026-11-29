@@ -4,8 +4,9 @@
 # (`vdx ai --check`; with 0.35 also whether it runs the installed Claude Code
 # and plugins; with 0.46 it keeps a record of the tmux pane, for a restore after
 # tmux falls); then which hooks are declared but do not run here — in this
-# clone, or the profile's personal hooks on this machine (`vdx doctor --check`). Silent when vdx is missing or too old, and when
-# there is nothing to say.
+# clone, or the profile's personal hooks on this machine (`vdx doctor --check`); and, with 0.76, whether the
+# project is below the standard of its class or a new one without a manifest (`vdx audit --check`). Silent when
+# vdx is missing or too old, and when there is nothing to say.
 
 command -v vdx >/dev/null 2>&1 || exit 0
 
@@ -41,6 +42,18 @@ if at_least 22; then
   if [ -n "$hooks" ]; then
     context="${context:+$context
 }$hooks"
+  fi
+fi
+
+# `audit --check` arrives in 0.76: one line when the project's class (kind in the
+# manifest) is below its standard, or when a young repository has no vdx manifest —
+# the agent of a new project learns the standard from audit, not from an example
+# (docs/new-project-standard.md). An older audit would print its whole report.
+if at_least 76; then
+  standard=$(vdx audit --check "$project" 2>/dev/null)
+  if [ -n "$standard" ]; then
+    context="${context:+$context
+}$standard"
   fi
 fi
 [ -n "$context" ] || exit 0

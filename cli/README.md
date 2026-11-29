@@ -37,10 +37,11 @@ and points to remedies for everything that's missing or sub-optimal.
 vdx up | down | build | test | check | fix
 
 # Maturity audit against the owner baseline rubric
-vdx audit [project-path] [--format=ansi|markdown|json] [--rubric <path>] [--stack <id>]   # default: cwd
+vdx audit [project-path] [--format=ansi|markdown|json] [--rubric <path>] [--stack <id>]   # default: cwd; "What next" per axis below its target
+vdx audit --check [project-path]   # one line for the agent's session: below the class's standard, or a new repo without a manifest
 
 # Generate mise.toml for a project (no AGENTS.md — vdx-discover skill covers Claude Code; pick your own format for other agents)
-vdx init  [project-path] [--baseline github.com/org/repo@vX.Y] [--stack <id>] [--dry-run] [--force]   # default: cwd
+vdx init  [project-path] [--baseline github.com/org/repo@vX.Y] [--stack <id>] [--kind site|sandbox] [--url <address>] [--dry-run] [--force]   # default: cwd; ends with What next
 
 # Publish a library (Node MVP; PHP/Python coming in Y.3)
 vdx publish <patch|minor|major> [--dry-run] [--force] [--no-push]

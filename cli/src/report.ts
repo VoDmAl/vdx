@@ -50,19 +50,14 @@ export function reportMarkdown(r: AuditResult): string {
     lines.push(`| \`${a.axis_id}\` | ${cls} | ${achievedCell(a)} | ${a.target} | ${drift} |`);
   }
 
-  const next = r.per_axis
-    .filter((a) => a.next && !a.suppressed && a.drift_kind !== 'excluded')
-    .sort((a, b) => (a.class === b.class ? 0 : a.class === 'critical' ? -1 : 1));
+  const next = whatNextLines(r);
   if (next.length > 0) {
     lines.push('');
     lines.push(`## What next`);
     lines.push('');
     lines.push(`The next level of each axis below its target, and what it takes.`);
     lines.push('');
-    for (const a of next) {
-      const n = a.next!;
-      lines.push(`- \`${a.axis_id}\` ${n.level}: ${n.requires}${n.hint ? ` — ${n.hint}` : ''}`);
-    }
+    lines.push(...next);
   }
 
   const notMet = r.per_axis.filter((a) => a.not_met && !a.suppressed && a.drift_kind !== 'excluded');
@@ -110,6 +105,17 @@ export function reportMarkdown(r: AuditResult): string {
   }
 
   return lines.join('\n') + '\n';
+}
+
+/** "What next" as list lines — critical axes first; `vdx init` prints them too. */
+export function whatNextLines(r: AuditResult): string[] {
+  return r.per_axis
+    .filter((a) => a.next && !a.suppressed && a.drift_kind !== 'excluded')
+    .sort((a, b) => (a.class === b.class ? 0 : a.class === 'critical' ? -1 : 1))
+    .map((a) => {
+      const n = a.next!;
+      return `- \`${a.axis_id}\` ${n.level}: ${n.requires}${n.hint ? ` — ${n.hint}` : ''}`;
+    });
 }
 
 const VERSION_AT_END = /@v?(\d+)\.(\d+)\.(\d+)$/;

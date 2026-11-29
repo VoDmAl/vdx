@@ -379,6 +379,30 @@ L4); www.vrbv.us (в `testing` нет тестов) и mediko («deploy.php is r
 L3 у всех трёх; www.vrbv.us — `site-deploy` L1 (smoke бьёт в главную, не в `/healthz`).
 **Implication:** выпуск — сет v1.21.0, CLI 0.75.0.
 
+### #11 / 2026-11-29 / Выпуск 4: `--check` офлайн и только по знанию; `init` не спрашивает класс, а называет
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** пустой репо в scratchpad: `vdx audit --check` до и после `vdx init --kind site
+--url`; тесты `cli/tests/unit/init-kind-check.test.ts`.
+**Context:** ТЗ, «Как audit становится обязательным»: хук зовёт `vdx audit --check`, `vdx init`
+кончается audit, скилл `vdx:new-project`; ТЗ, Р2 — `init` в терминале спрашивает класс.
+**Выбор:**
+1. `--check` идёт с `VDX_OFFLINE=1`: хук — при каждом старте сессии, хостинг и живой сайт не
+   спрашиваются; ось, чей уровень не проверен (`unknown`), не «ниже стандарта» — иначе карточка
+   по `url` и защита ветки на gitolite звучали бы в каждой сессии.
+2. Строка — первая critical ось ниже цели, иначе первая; число осей и «все — `vdx audit`».
+3. Молодой репо — вершина git без коммитов или с первым моложе 14 дней; в подпапке репо, вне git
+   и у старого репо без манифеста — тишина.
+4. `vdx init` класс не спрашивает, а печатает строку «no class in the manifest: vdx init --kind
+   <site|sandbox>»: агент запускает `init` без терминала, а класс — его шаг 3 по скиллу.
+   Отступление от ТЗ, Р2 (там — вопрос в терминале).
+5. `--kind`/`--url` на готовом `mise.toml` правят только блок `[_.vdx]` (или старый `[vdx]`):
+   задачи, комментарии, подтаблицы целы; без блока — дописывается новый.
+**Why:** хук не должен шуметь там, где audit не знает наверняка; молчание старых проектов без
+класса — слово владельца «audit должен форситься в новом проекте».
+**Implication:** выпуск — CLI 0.76.0, плагин 0.16.0 (хук и скилл).
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -490,7 +514,11 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       `branch-protection` L4. Обещание og-image-generator (L2 по хосту) выполнено — итог им.
 - [ ] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
       хук плагина, скилл `vdx:new-project` (плагин — `version` в
-      `plugin/.claude-plugin/plugin.json`).
+      `plugin/.claude-plugin/plugin.json`). Код, хук, скилл готовы 2026-11-29 (Decision Log
+      #11, `cli/src/audit-check.ts`, `plugin/skills/new-project/SKILL.md`, плагин 0.16.0);
+      остаётся: коммит, `vdx push`, `vdx publish minor` (0.76.0), станции; check: на станции с
+      0.76 и плагином 0.16 новая сессия в пустом репо получает строку «a new project without a
+      vdx manifest».
 - [ ] Выпуск 5: перевод действующих сайтов на стандарт (`vdx init --kind site`
       их агентами), mediko — через mediko-hq — when: слово владельца после
       выпуска 4.
@@ -519,7 +547,12 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 - [ ] Итог infra-hq на `reverse-mirror-github-origin`: как развели (nas-info — сборщик,
       gitolite-admin — снять хуки вместе с origin, проекты — remote и тексты выкладки) и
       вопрос владельцу о доступе второго человека к www.t23b.org — when: их письмо, срока нет;
-      check: `/vdm:intercom check`.
+      check: `/vdm:intercom check`. 2026-11-29 штаб спросил владельца через эту сессию
+      (`reverse-mirror-owner-questions`), владелец ответил по одному: 1 — «Конечно только (а).»
+      (сборщик берёт 10 репо, кроме рабочих argus-cdd, global-auth-risk-model, limex-tsp;
+      пояснение — `reverse-mirror-q1-meaning`); 2 — «Забрать он за это время ничего не
+      сделал» (запись второго человека к www.t23b.org снять, на GitHub не приглашать,
+      `reverse-mirror-q2-answer`). Ждём итог штаба о разводке.
 - [x] Outcome to `infra-hq` по `new-project-standard-sentry-share`: когда ТЗ
       написано — письмо infra-hq (`send infra-hq … --reply-to
       vdx/new-project-standard-sentry-share`) со ссылкой на ТЗ: какие из трёх

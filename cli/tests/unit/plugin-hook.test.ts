@@ -25,6 +25,10 @@ if [ "$1 $2" = "doctor --check" ]; then
   [ -n "$STUB_HOOKS" ] && echo "$STUB_HOOKS"
   exit 0
 fi
+if [ "$1 $2" = "audit --check" ]; then
+  [ -n "$STUB_STANDARD" ] && echo "$STUB_STANDARD"
+  exit 0
+fi
 exit 0
 `;
 
@@ -79,17 +83,32 @@ describe('plugin SessionStart hook', () => {
   });
 
   it('from 0.22 adds the hooks that do not run here, after the launch check', () => {
-    for (const version of ['0.22.0', '1.0.0']) {
+    for (const [version, audit] of [
+      ['0.22.0', ''],
+      ['1.0.0', 'audit --check /projects/my project\n'],
+    ] as const) {
       fs.rmSync(log, { force: true });
       const r = run({ STUB_VERSION: version, STUB_HOOKS: 'vdx doctor: git hooks — husky off' });
       expect(contextOf(r.stdout), version).toBe(
         'vdx ai: started with "vdx ai"\n✗ this session runs without --flag\nvdx doctor: git hooks — husky off',
       );
-      expect(calls(), version).toBe('ai --check /projects/my project\ndoctor --check /projects/my project\n');
+      expect(calls(), version).toBe(`ai --check /projects/my project\ndoctor --check /projects/my project\n${audit}`);
     }
     // nothing from ai --check: the hooks line stands alone
     const r = run({ STUB_VERSION: '0.22.0', STUB_SILENT: '1', STUB_HOOKS: 'vdx doctor: personal hooks — off' });
     expect(contextOf(r.stdout)).toBe('vdx doctor: personal hooks — off');
+  });
+
+  it('from 0.76 adds the line of audit --check — the standard of the class, a new project without a manifest', () => {
+    const line = 'vdx audit: below the `site` standard on 2 axes — first `ci` L4: …';
+    const r = run({ STUB_VERSION: '0.76.0', STUB_SILENT: '1', STUB_STANDARD: line });
+    expect(contextOf(r.stdout)).toBe(line);
+    expect(calls()).toContain('audit --check /projects/my project');
+  });
+
+  it('never asks audit --check of a vdx older than 0.76 — it would print the whole report', () => {
+    run({ STUB_VERSION: '0.75.0', STUB_STANDARD: 'x' });
+    expect(calls()).not.toContain('audit');
   });
 
   it('never asks doctor --check of a vdx older than 0.22 — it would print the whole report', () => {

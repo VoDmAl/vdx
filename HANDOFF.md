@@ -37,8 +37,8 @@
 | Команда | Что делает |
 |---|---|
 | `vdx up\|down\|build\|test\|check\|fix` | `mise run <verb>`; нет задачи — exit 2 с подсказкой |
-| `vdx audit [path]` | уровень проекта по рубрике сета; `--format=ansi\|markdown\|json` |
-| `vdx init [path]` | блок `[_.vdx]` и задачи словаря в `mise.toml` из того, что уже есть в проекте |
+| `vdx audit [path]` | уровень проекта по рубрике сета, «What next» по осям ниже цели, цели класса из `kind`; `--format=ansi\|markdown\|json`; `--check` — строка для хука плагина (ниже стандарта класса, новый репо без манифеста; с 0.76) |
+| `vdx init [path]` | блок `[_.vdx]` и задачи словаря в `mise.toml` из того, что уже есть в проекте; `--kind site\|sandbox`, `--url` (в готовый `mise.toml` — только эти ключи), в конце — «What next» (с 0.76) |
 | `vdx publish <patch\|minor\|major>` | выпуск одной командой: вход в npm, bump, publish, тег, push, ожидание registry |
 | `vdx push [path]` | push ветки; ветка на GitHub с обязательными проверками получает коммит через `vdx-gate/<ветка>`, когда CI его проверил (с 0.31) |
 | `vdx doctor [path]` | окружение и хуки, токен GitHub у репо на GitHub, где память Claude Code; `--check` для хука плагина, `--fix` пишет личные хуки в `~/.gitconfig` и переносит память в `.claude/memory/` (с 0.37) |
@@ -232,9 +232,9 @@ vdx/
 ├── .github/dependabot.yml     ← обновления npm (cli/) и actions — раз в месяц, по PR на экосистему
 ├── marketplace/         ← inline-маркетплейс для чужих (README); у владельца плагин
 │                          едет через VoDmAl/ai-dev-plugins
-├── plugin/              ← плагин Claude Code: SessionStart → vdx ai --check и
-│                          vdx doctor --check; после vdx_up — запись пути успеха;
-│                          skills vdx-ai и vdx-discover
+├── plugin/              ← плагин Claude Code: SessionStart → vdx ai --check,
+│                          vdx doctor --check и vdx audit --check; после vdx_up —
+│                          запись пути успеха; skills vdx-ai, vdx-discover, new-project
 ├── cli/
 │   ├── src/             ← index.ts (команды), ai.ts + conversations.ts (vdx ai),
 │   │                      audit/evaluator/predicates/scoring/rubric/facts (аудит),

@@ -1,14 +1,17 @@
 #!/usr/bin/env node
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { loadRubric } from './rubric.ts';
+import { loadRubric, type Rubric } from './rubric.ts';
 import { loadManifest, loadManifestAt, loadOverrides } from './manifest.ts';
 import { autoDetectStack, type Ctx } from './facts.ts';
 import { at, errorMessage } from './narrow.ts';
 import { LIFECYCLE_VERBS, type LifecycleVerb, resolveLifecycleVerb, renderResolveError } from './run.ts';
 import { audit } from './audit.ts';
+import { auditCheck, auditProject } from './audit-check.ts';
 import {
+  whatNextLines,
   reportMarkdown,
   reportJson,
   reportAnsi,
@@ -28,7 +31,7 @@ import {
   readCliVersion,
 } from './doctor.ts';
 import { memoryState } from './memory.ts';
-import { planInit, writeInit, renderPlanSummary } from './init.ts';
+import { applyManifestKeys, planInit, writeInit, renderPlanSummary } from './init.ts';
 import {
   planPublish,
   preflightFixable,
@@ -386,8 +389,15 @@ Profile format: https://github.com/VoDmAl/vdx/blob/main/docs/specs/environment-f
 
 const COMMANDS: Record<string, CommandSpec> = {
   audit: {
-    usage: 'vdx audit [project_path] [--rubric <path>] [--stack <stack>] [--format=ansi|markdown|json] [--json]',
+    usage:
+      'vdx audit [project_path] [--rubric <path>] [--stack <stack>] [--format=ansi|markdown|json] [--json] | vdx audit --check [project_path]',
     help: `Scores the project (default: cwd) against the rubric and prints the report.
+For every axis below its target, What next names the next level and what it takes.
+A manifest that names the project's class (kind = "site") takes the class's targets.
+  --check  for the agent's own session (the vdx plugin's SessionStart hook): one line
+           when a project with a class is below its standard (the first axis and its
+           step), or when a git repository younger than 14 days has no vdx manifest;
+           nothing otherwise. Asks neither the hosting nor the live site.
 Reads only. The rubric is the bundled one unless --rubric or $VDX_RUBRIC names another.
 For branch-protection it asks the hosting of origin whether its default branch
 takes changes only after a check required of everyone: GitHub, with a token from
@@ -398,18 +408,24 @@ other host gets it; Bitbucket Server, with the login git keeps for that host
 Another hosting is unknown; VDX_OFFLINE=1 does not ask, and the axis says
 unknown.
 `,
-    bools: ['json'],
+    bools: ['json', 'check'],
     values: ['rubric', 'stack', 'format'],
     positionals: 1,
   },
   init: {
-    usage: 'vdx init [project_path] [--stack <id>] [--baseline <ref>] [--dry-run] [--force]',
+    usage:
+      'vdx init [project_path] [--stack <id>] [--baseline <ref>] [--kind <site|sandbox>] [--url <address>] [--dry-run] [--force]',
     help: `Writes mise.toml for the project (default: cwd): the lifecycle verbs mapped to
-the project's own scripts. --dry-run prints it and writes nothing; an existing
-mise.toml is overwritten only with --force.
+the project's own scripts, then prints What next from vdx audit. --dry-run prints
+it and writes nothing; an existing mise.toml is overwritten only with --force.
+  --kind   the project's class, whose targets vdx audit then takes: site (a site: deploy
+           that checks itself, the link preview card), sandbox (nothing reaches users).
+           With a mise.toml already there, --kind and --url set only these keys in its
+           manifest table, and nothing else changes
+  --url    the live site, for the checks that ask it
 `,
     bools: ['dry-run', 'force'],
-    values: ['stack', 'baseline'],
+    values: ['stack', 'baseline', 'kind', 'url'],
     positionals: 1,
   },
   publish: {
@@ -740,6 +756,13 @@ function cmdAudit(opts: ParsedArgs): void {
   const projectArg = opts.positionals[0] ?? '.';
   const projectRoot = path.resolve(projectArg);
 
+  if (opts.flags.check === true) {
+    const checkRubric = (opts.flags.rubric as string) || DEFAULT_RUBRIC;
+    const line = auditCheck(projectRoot, loadRubric(checkRubric), checkRubric);
+    if (line) process.stdout.write(line + '\n');
+    return;
+  }
+
   if (!looksLikeProject(projectRoot)) {
     process.stderr.write(
       `vdx: ${projectRoot} doesn't look like a project root ` +
@@ -797,12 +820,46 @@ function cmdInit(opts: ParsedArgs): void {
   const baseline = typeof baselineFlag === 'string' ? baselineFlag : undefined;
   const stackFlag = opts.flags.stack;
   const stackOverride = typeof stackFlag === 'string' ? stackFlag : undefined;
+  const kind = typeof opts.flags.kind === 'string' ? opts.flags.kind : undefined;
+  const url = typeof opts.flags.url === 'string' ? opts.flags.url : undefined;
+
+  const rubric = loadRubric(DEFAULT_RUBRIC);
+  const kinds = Object.keys(rubric.kinds ?? {});
+  if (kind !== undefined && !kinds.includes(kind)) {
+    process.stderr.write(`vdx init: --kind ${kind} — the set knows ${kinds.join(', ') || 'no classes'}\n`);
+    process.exit(2);
+  }
+  if (url !== undefined && !/^https?:\/\/[^\s/]+/.test(url)) {
+    process.stderr.write(`vdx init: --url ${url} — an http(s) address of the live site\n`);
+    process.exit(2);
+  }
+
   const plan = planInit(projectRoot, {
     ...(baseline ? { baseline } : {}),
     ...(stackOverride ? { stack: stackOverride } : {}),
+    ...(kind ? { kind } : {}),
+    ...(url ? { url } : {}),
   });
-
   const dryRun = Boolean(opts.flags['dry-run']);
+  const force = Boolean(opts.flags.force);
+
+  // A mise.toml already there takes the class into its manifest, and nothing else changes.
+  if (fs.existsSync(plan.miseTomlPath) && !force && (kind || url)) {
+    const before = fs.readFileSync(plan.miseTomlPath, 'utf8');
+    const after = applyManifestKeys(before, { ...(kind ? { kind } : {}), ...(url ? { url } : {}) }, plan.stack);
+    if (dryRun) {
+      process.stdout.write(after);
+      process.stderr.write('\n[dry-run] mise.toml не записан.\n');
+      return;
+    }
+    fs.writeFileSync(plan.miseTomlPath, after, 'utf8');
+    process.stderr.write(
+      `✓ ${[kind && `kind = "${kind}"`, url && `url = "${url}"`].filter(Boolean).join(', ')} in ${plan.miseTomlPath}\n`,
+    );
+    printWhatNext(projectRoot, rubric);
+    return;
+  }
+
   process.stdout.write(renderPlanSummary(plan, { verbose: dryRun }));
 
   for (const w of plan.warnings) {
@@ -814,12 +871,28 @@ function cmdInit(opts: ParsedArgs): void {
     return;
   }
   try {
-    writeInit(plan, { force: Boolean(opts.flags.force) });
+    writeInit(plan, { force });
     process.stderr.write(`\n✓ wrote ${plan.miseTomlPath}\n`);
   } catch (e) {
     process.stderr.write(`\nerror: ${errorMessage(e)}\n`);
     process.exit(2);
   }
+  if (!kind) {
+    process.stderr.write(
+      `no class in the manifest: vdx init --kind <${kinds.join('|')}> sets one, and vdx audit takes its targets\n`,
+    );
+  }
+  printWhatNext(projectRoot, rubric);
+}
+
+/** After vdx init: What next from vdx audit, so the standard comes with the manifest (Р1). */
+function printWhatNext(projectRoot: string, rubric: Rubric): void {
+  const lines = whatNextLines(auditProject(projectRoot, rubric, DEFAULT_RUBRIC));
+  if (lines.length === 0) {
+    process.stdout.write('\nvdx audit: every axis at its target\n');
+    return;
+  }
+  process.stdout.write(`\n## What next (vdx audit)\n\n${lines.join('\n')}\n`);
 }
 
 function cmdPublish(opts: ParsedArgs): void {
