@@ -422,7 +422,9 @@ JSON; что делать, когда два правила задают оди�
       отличает запись `system`/`informational` «Compacted while idle…» через 1–3 с; 17 таких в двух транскриптах m3)
 - [ ] Итог ai-dev-plugins на `git-guard-stop-other-repo`: хук Stop git-guard дважды назвал чужой строку коммита сета
       (`1795279812-84506`), подготовленную этой сессией в `vdx-rubric-vodmal` — он смотрит только в репозиторий папки
-      сессии (2026-11-21) — when: их письмо, срока нет; check: `/vdm:intercom check`
+      сессии (2026-11-21) — when: их письмо, срока нет; check: `/vdm:intercom check` — 2026-11-28 ai-dev-plugins
+      (в `git-guard-line-taken-by-other-commit-shipped`): тот же дефект, что `git-guard-handoff-other-repo` (кристалл
+      `vdx-push-waits`), итог придёт одним письмом на оба
 - [ ] Тест: `metadata.version` копии рубрики в CLI (`cli/rubric/vdx-rubric.yaml`) совпадает с тегом в
       `DEFAULT_BASELINE` — копия стояла на 1.12.0, пока `DEFAULT_BASELINE` дошёл до v1.16.1, и никто не заметил
       (найдено 2026-11-21 при v1.17.0; содержимое совпадало, кроме версии)
