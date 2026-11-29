@@ -11,6 +11,8 @@ const LIFECYCLE_VOCABULARY = ['up', 'down', 'build', 'test', 'check', 'fix'] as 
 
 /** npm-family options that take a value; their value is not the script name. */
 const VALUE_OPTIONS = new Set(['--prefix', '-C', '--dir', '-w', '--workspace', '--filter', '--cwd']);
+/** composer's: `composer -d misc/tools test` runs the script `test` of that folder's composer.json. */
+const COMPOSER_VALUE_OPTIONS = new Set(['-d', '--working-dir']);
 
 /** Whitespace split that keeps quoted spans together and drops the quotes. */
 function tokenize(s: string): string[] {
@@ -20,12 +22,12 @@ function tokenize(s: string): string[] {
   return out;
 }
 
-function positionalArgs(tokens: string[]): string[] {
+function positionalArgs(tokens: string[], valueOptions: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
     if (t.startsWith('-')) {
-      if (VALUE_OPTIONS.has(t)) i++;
+      if (valueOptions.has(t)) i++;
       continue;
     }
     out.push(t);
@@ -48,7 +50,7 @@ export function runnerCalls(command: string): string[] {
     const head = toks[i];
     if (!head) continue;
     const runner = head.split('/').pop()!;
-    const args = positionalArgs(toks.slice(i + 1));
+    const args = positionalArgs(toks.slice(i + 1), runner === 'composer' ? COMPOSER_VALUE_OPTIONS : VALUE_OPTIONS);
     const first = args[0];
     switch (runner) {
       case 'mise':

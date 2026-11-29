@@ -233,6 +233,32 @@ CLI (Р6). Перевод действующих сайтов на станда�
 Расширение не сверяется (`?v=<хеш>` у двух сайтов), запасная картинка — `hint`
 по коду сайта. ТЗ, Р4, поправлено.
 
+### #5 / 2026-11-28 / Выпуск 1: три предиката, корень CMS — существующим `primary_subpackage`
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** `vdx audit --json` (`VDX_OFFLINE=1`, CLI из `cli/`) восьми проектов до и
+после правки: сайт на Grav, vorobyev.org, www.vrbv.us, mediko, telegram.vorobyev.name,
+www.t23b.org, vdx, trading-tools-bookmap; клон сайта на Grav в scratchpad с
+`primary_subpackage = "misc/tools"`.
+**Context:** ТЗ, Р6 предлагал для корня CMS новое поле `[_.vdx] tools` или глаголы mise.
+**Выбор:**
+1. Шаблон тестов `ci` — `composer(?: (?:-d|--working-dir)[= ]\S+)? test`; разбор задач
+   (`runnerCalls`) пропускает значение `-d` / `--working-dir` у composer.
+2. mago — в флаге `phpstan_present` («есть анализатор»), не новым флагом: новый флаг с
+   весом 1.0 разбавил бы долю остальных (сумма PHP 4.5 → 5.5), и проект с phpstan, strict
+   и psalm упал бы с L3 до L2.
+3. `package_present` получает `anywhere: true` (только у Sentry в `observability` L3):
+   `git ls-files` манифестов вне `vendor/` и `node_modules/`; вне git — корень. Старый
+   vdx аргумент не читает и смотрит корень, как раньше, — поэтому patch, не minor.
+4. Корень CMS — существующее `primary_subpackage`: на клоне сайта на Grav с `misc/tools`
+   `static-analysis` честно L0 (L1 давал phpstan самой Grav). Нового поля не нужно;
+   remedy — `hint` выпуска 2, запись в манифест — агентом сайта (выпуск 5).
+**Why:** сдвинулось ровно предсказанное (Grav: `ci` L1 → L4, `observability` L2 → L3;
+vorobyev.org: `static-analysis` L0 → L1), шесть проектов без изменений — правки не
+задели тех, кого не касались.
+**Implication:** выпуск — сет v1.20.1 (тег) и CLI 0.73.0; ТЗ, Р6, уточнено.
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -296,14 +322,20 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       (`new-project-standard-sentry-share`), Decision Log #3.
 - [x] Decision Log #3, п. 1: решить в ТЗ — проверку «Sentry заявлен в источники
       штаба» в рубрику не брать (покрытие — echelon), или ответ штабу, почему нет.
-- [ ] Выпуск 1 (ТЗ Р6), в нём Decision Log #3, п. 2: observability узнаёт Sentry независимо от стека
+- [x] Выпуск 1 (ТЗ Р6), в нём Decision Log #3, п. 2: observability узнаёт Sentry независимо от стека
       (плагин CMS: `composer.json` плагинов, DSN в отслеживаемом конфиге) — правка
       предиката в `vdx-rubric-vodmal` и/или `cli/src/facts.ts`; проверка — audit
       сайта-визитки третьего лица (Grav) перестаёт давать L2 за отсутствие Sentry.
 - [x] Decision Log #3, п. 3: в шагах агента, создающего проект, — шаги вне
       репозитория письмом штабу (`echelon hq <корень>`), не руками агента: Sentry
       (учётка и DSN — владелец, сбор — echelon), связь с зоной, строка `head:`.
-- [ ] Выпуск 1 (ТЗ Р6), остальное: шаблон `ci` узнаёт
+- [ ] Выпуск 1 — что сделано 2026-11-28 (Decision Log #5): сет `v1.20.1` в
+      `vdx-rubric-vodmal` (не закоммичен — строка владельца, тег, push), CLI —
+      `anywhere` у `package_present`, `composer -d`, копия рубрики, зеркало,
+      `DEFAULT_BASELINE`. Остаётся: коммит и тег сета, `vdx push`, `vdx publish
+      minor` (0.73.0) владельцем, обновление станций; check: после выпуска
+      `vdx audit` сайта на Grav из npm-версии — `ci` L4, `observability` L3.
+- [x] Выпуск 1 (ТЗ Р6), остальное: шаблон `ci` узнаёт
       `composer --working-dir=<dir> test`, `static-analysis` узнаёт mago, корень
       CMS не манифест проекта — сет patch (`vdx-rubric-vodmal` сначала, потом
       копия в `cli/rubric/` и зеркало), предикаты — `cli/src/predicates.ts`,
@@ -313,7 +345,9 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       с версией оценки, стек `unknown` — «не проверено»; спеки
       `docs/specs/rubric-format.md`, `drift-algorithm.md`.
 - [ ] Выпуск 3 (ТЗ Р2–Р5): `kind`, `url`, `kinds.site`, оси `site-deploy` и
-      `site-share-card`, калибровка целей по трём сайтам (сет minor).
+      `site-share-card` (L2 — по хосту `og:image`, не по пути: поправка к
+      Decision Log #4, обещано og-image-generator в `site-share-card-l2-host-outcome`),
+      калибровка целей по трём сайтам (сет minor).
 - [ ] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
       хук плагина, скилл `vdx:new-project` (плагин — `version` в
       `plugin/.claude-plugin/plugin.json`).

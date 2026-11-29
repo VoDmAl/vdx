@@ -89,6 +89,12 @@ describe('ci L2 — gha_tests_on_push', () => {
   it('no CI at all is a plain no', () => {
     expect(REGISTRY.gha_tests_on_push!({}, project({}))).toBe(false);
   });
+  it('composer test of a tools folder counts: --working-dir and -d (new-project-standard, Р6)', () => {
+    for (const cmd of ['composer --working-dir=misc/tools test', 'composer -d misc/tools test']) {
+      const c = project({ '.github/workflows/deploy.yml': wf('{ push: { branches: [master] } }', run(cmd)) });
+      expect(REGISTRY.gha_tests_on_push!({}, c), cmd).toBe(true);
+    }
+  });
 });
 
 describe('ci L3 — gha_runs_tasks: CI calls the project vocabulary', () => {
@@ -164,6 +170,10 @@ describe('runnerCalls — what a command line calls through the project runner',
     ['yarn lint && yarn test', ['lint', 'test']],
     ['composer check:before:commit', ['check:before:commit']],
     ['composer run-script test', ['test']],
+    // A CMS root keeps its own composer.json; the project's tools live in a folder (new-project-standard, Р6).
+    ['composer --working-dir=misc/tools test', ['test']],
+    ['composer --working-dir misc/tools check', ['check']],
+    ['composer -d misc/tools test', ['test']],
     ['mise run check', ['check']],
     ['vdx test', ['test']],
     ['make test', ['test']],

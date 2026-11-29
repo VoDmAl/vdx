@@ -53,7 +53,7 @@ export function isFalse(v: Verdict): v is false | No {
 export const REMOVED_IN_0_3 = new Set(['gh_workflow_blocks_pr', 'git_hook_installed', 'command_succeeds']);
 
 const DEFAULT_TEST_PATTERN =
-  '\\b(phpunit|pest|composer test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b';
+  '\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b';
 
 function testPattern(args: Args): RegExp {
   try {
@@ -132,9 +132,10 @@ export const REGISTRY: Record<string, PredicateFn> = {
     return false;
   },
 
+  /** `anywhere: true` — any tracked composer.json / package.json of the repository, outside vendor/ and node_modules/. */
   package_present: (args, ctx) => {
     if (typeof args === 'string') return isPackagePresent(args, 'any', ctx);
-    return isPackagePresent(String(args.name), str(args.ecosystem) ?? 'any', ctx);
+    return isPackagePresent(String(args.name), str(args.ecosystem) ?? 'any', ctx, args.anywhere === true);
   },
 
   tsc_flag: (args, ctx) => {

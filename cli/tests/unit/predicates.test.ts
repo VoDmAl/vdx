@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGISTRY } from '../../src/predicates.ts';
@@ -76,6 +79,60 @@ describe('package_present', () => {
   });
   it('missing package', () => {
     expect(REGISTRY.package_present!({ name: 'nonexistent', ecosystem: 'npm' }, mkCtx('node-with-vitest'))).toBe(false);
+  });
+});
+
+describe('package_present anywhere — a manifest of the repository, not only the root (new-project-standard, Р6)', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  /** A git repository with these files tracked; `untracked` stay on disk only. */
+  function repo(files: Record<string, string>, untracked: Record<string, string> = {}): Ctx {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-anywhere-'));
+    dirs.push(root);
+    for (const [rel, body] of Object.entries({ ...files, ...untracked })) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), body);
+    }
+    execFileSync('git', ['-C', root, 'init', '-q']);
+    if (Object.keys(files).length > 0) execFileSync('git', ['-C', root, 'add', '--', ...Object.keys(files)]);
+    return { projectRoot: root, stack: 'php', cache: new Map() };
+  }
+  const composer = (req: Record<string, string>) => JSON.stringify({ require: req });
+  const SENTRY = { name: 'sentry/sentry', ecosystem: 'composer', anywhere: true };
+
+  it('a CMS plugin that requires the SDK counts; without anywhere it does not', () => {
+    const c = repo({
+      'composer.json': composer({ 'getgrav/grav-core': '*' }),
+      'user/plugins/sentry/composer.json': composer({ 'sentry/sentry': '^4.19' }),
+    });
+    expect(REGISTRY.package_present!(SENTRY, c)).toBe(true);
+    expect(REGISTRY.package_present!({ name: 'sentry/sentry', ecosystem: 'composer' }, c)).toBe(false);
+  });
+  it('package.json of a subfolder counts for npm', () => {
+    const c = repo({ 'web/package.json': JSON.stringify({ dependencies: { '@sentry/node': '^8' } }) });
+    expect(REGISTRY.package_present!({ name: '@sentry/node', ecosystem: 'npm', anywhere: true }, c)).toBe(true);
+  });
+  it('vendor/ and node_modules/ are other projects, even tracked', () => {
+    const c = repo({
+      'vendor/acme/lib/composer.json': composer({ 'sentry/sentry': '*' }),
+      'node_modules/x/package.json': JSON.stringify({ dependencies: { '@sentry/node': '*' } }),
+    });
+    expect(REGISTRY.package_present!(SENTRY, c)).toBe(false);
+    expect(REGISTRY.package_present!({ name: '@sentry/node', ecosystem: 'npm', anywhere: true }, c)).toBe(false);
+  });
+  it('an untracked manifest is not the repository', () => {
+    const c = repo({ 'composer.json': composer({}) }, { 'scratch/composer.json': composer({ 'sentry/sentry': '*' }) });
+    expect(REGISTRY.package_present!(SENTRY, c)).toBe(false);
+  });
+  it('outside git it reads the root, as without anywhere', () => {
+    expect(
+      REGISTRY.package_present!(
+        { name: 'phpstan/phpstan', ecosystem: 'composer', anywhere: true },
+        mkCtx('php-with-phpstan', 'php'),
+      ),
+    ).toBe(true);
   });
 });
 

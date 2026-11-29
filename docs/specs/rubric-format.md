@@ -237,7 +237,7 @@ requires:
 | `has_task_matching` | pattern | regex-имя задачи |
 | `has_file` | path | файл/директория от корня проекта; регистр — как написан, на любой ФС (с CLI 0.28) |
 | `file_contains` | path, pattern | regex-match в файле |
-| `package_present` | name, ecosystem? | composer/npm/pip пакет |
+| `package_present` | name, ecosystem?, anywhere? | composer/npm/pip пакет в корневом манифесте; `anywhere: true` — в любом отслеживаемом git `composer.json` / `package.json` вне `vendor/` и `node_modules/` (плагин CMS; вне git — корень; vdx 0.73+, сет v1.20.1) |
 | `config_value` | path, jsonpath, op | значение в JSON/YAML/TOML |
 | `tsc_flag` | name, equals? | флаг в `tsconfig.json` `compilerOptions` |
 | `phpstan_level_at_least` | n | level в `phpstan.neon` |

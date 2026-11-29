@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as TOML from 'smol-toml';
@@ -192,15 +193,54 @@ export function listAllTasks(ctx: Ctx): Set<string> {
   return tasks;
 }
 
-export function isPackagePresent(name: string, ecosystem: string, ctx: Ctx): boolean {
+/**
+ * Every composer.json and package.json git tracks under the project root, outside
+ * vendor/ and node_modules/ (another project's manifests, even when committed).
+ * `null` outside a git repository.
+ */
+function trackedManifests(ctx: Ctx): string[] | null {
+  const key = 'facts:tracked-manifests';
+  if (ctx.cache.has(key)) return ctx.cache.get(key) as string[] | null;
+  let out: string[] | null;
+  try {
+    const raw = execFileSync(
+      'git',
+      ['-C', ctx.projectRoot, 'ls-files', '-z', '--', ':(glob)**/composer.json', ':(glob)**/package.json'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 },
+    );
+    out = raw
+      .split('\0')
+      .filter((p) => p !== '')
+      .filter((p) => !p.split('/').some((seg) => seg === 'vendor' || seg === 'node_modules'));
+  } catch {
+    out = null;
+  }
+  ctx.cache.set(key, out);
+  return out;
+}
+
+/**
+ * Does a manifest require `name`: the root's composer.json, package.json and
+ * server/package.json — or, with `anywhere`, every manifest the repository tracks
+ * (a CMS keeps its own composer.json at the root and the site's SDK in a
+ * plugin's: new-project-standard, Р6). Outside git `anywhere` reads the root.
+ */
+export function isPackagePresent(name: string, ecosystem: string, ctx: Ctx, anywhere = false): boolean {
   const eco = ecosystem ?? 'any';
+  const tracked = anywhere ? trackedManifests(ctx) : null;
+  const composerFiles = tracked ? tracked.filter((p) => path.basename(p) === 'composer.json') : ['composer.json'];
+  const npmFiles = tracked
+    ? tracked.filter((p) => path.basename(p) === 'package.json')
+    : ['package.json', 'server/package.json'];
   if (eco === 'any' || eco === 'composer') {
-    const composer = readJson(ctx, 'composer.json');
-    if (at(composer, 'require', name)) return true;
-    if (at(composer, 'require-dev', name)) return true;
+    for (const rel of composerFiles) {
+      const composer = readJson(ctx, rel);
+      if (at(composer, 'require', name)) return true;
+      if (at(composer, 'require-dev', name)) return true;
+    }
   }
   if (eco === 'any' || eco === 'npm') {
-    for (const rel of ['package.json', 'server/package.json']) {
+    for (const rel of npmFiles) {
       const pkg = readJson(ctx, rel);
       if (at(pkg, 'dependencies', name)) return true;
       if (at(pkg, 'devDependencies', name)) return true;

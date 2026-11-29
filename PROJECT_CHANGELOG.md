@@ -4,6 +4,14 @@
 
 ## 2026-11-28
 
+### Сет v1.20.1 и CLI: audit видит живые сайты — тесты из папки инструментов, mago, Sentry в плагине CMS
+
+Шаблон тестов `ci` берёт `composer -d <dir> test` и `--working-dir`, флаг анализатора `static-analysis` — mago,
+`package_present` с `anywhere: true` ищет SDK в любом отслеживаемом `composer.json` / `package.json` вне `vendor/` и
+`node_modules/` (`observability` L3). Сдвинулось ровно предсказанное ТЗ: у сайта на Grav `ci` L1 → L4 и
+`observability` L2 → L3, у vorobyev.org `static-analysis` L0 → L1; ещё шесть проектов — без изменений
+([new-project-standard](docs/tasks/new-project-standard/workitem.md), выпуск 1; ТЗ, Р6).
+
 ### ТЗ стандарта проекта: audit ведёт по классу проекта и обязателен в новом
 
 Снято с четырёх сайтов и пустого репо: стандарт ходит копиями (свежий сайт взял выкладку и манифест у соседей), а

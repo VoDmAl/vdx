@@ -11,7 +11,7 @@ schema_version: "0.3"
 
 metadata:
   name: vdx-rubric-vodmal
-  version: "1.20.0"
+  version: "1.20.1"
   description: "Personal maturity rubric for multi-stack projects (vodmal)"
   owner: vodmal
   homepage: "https://github.com/vodmal/vdx-rubric"
@@ -155,12 +155,16 @@ axes:
         flags:
           - id: phpstan_present
             weight: 1.0
+            # v1.20.1: флаг — «есть анализатор»; mago (carthage-software/mago) — анализатор PHP,
+            # как phpstan: `mago analyse` (vdx new-project-standard, Р6). Id прежний.
             predicate:
               any_of:
                 - package_present: { name: phpstan/phpstan, ecosystem: composer }
                 - has_file: phpstan.neon
                 - has_file: phpstan.neon.dist
                 - has_file: phpstan.dist.neon
+                - package_present: { name: carthage-software/mago, ecosystem: composer }
+                - has_file: mago.toml
           - id: phpstan_bleeding_edge
             weight: 0.5
             predicate: { file_contains: { path: phpstan.neon, pattern: "bleedingEdge.neon" } }
@@ -234,10 +238,12 @@ axes:
       # Тесты на push в main/master (фильтр веток или без него). Шаг с `|| true`
       # или continue-on-error не засчитывается. Только PR-триггер — тоже: в репо
       # с пушами в main такой CI не запускается никогда.
+      # v1.20.1: `composer -d <dir> test` / `--working-dir` — тесты из папки инструментов
+      # (у сайта на CMS корневой composer.json — самой CMS; vdx new-project-standard, Р6).
       L2:
         requires:
           gha_tests_on_push:
-            pattern: "\\b(phpunit|pest|composer test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+            pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
       # Паритет: CI вызывает задачи проекта check и test (или check:* / test:*)
       # через его раннер — то же, что человек и агент запускают локально.
       L3:
@@ -249,9 +255,9 @@ axes:
         requires:
           any_of:
             - gha_test_matrix:
-                pattern: "\\b(phpunit|pest|composer test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+                pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
             - gha_ship_needs_checks:
-                pattern: "\\b(phpunit|pest|composer test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
+                pattern: "\\b(phpunit|pest|composer(?: (?:-d|--working-dir)[= ]\\S+)? test|npm test|npm run test|yarn test|pnpm test|jest|vitest|pytest|go test|cargo test|mocha|mix test|rspec|vdx test|mise run test)\\b"
 
   - id: branch-protection
     class: critical
@@ -487,13 +493,16 @@ axes:
             - package_present: { name: monolog/monolog, ecosystem: composer }
             - package_present: { name: winston, ecosystem: npm }
             - package_present: { name: pino, ecosystem: npm }
+      # v1.20.1: `anywhere` — SDK в любом отслеживаемом composer.json / package.json вне
+      # vendor/ и node_modules/: у сайта на CMS Sentry ставит плагин (vdx 0.73+; старый
+      # vdx читает корень, как раньше; vdx new-project-standard, DL #3, п. 2).
       L3:
         requires:
           any_of:
-            - package_present: { name: sentry/sentry,         ecosystem: composer }
-            - package_present: { name: sentry/sentry-symfony, ecosystem: composer }
-            - package_present: { name: '@sentry/node',        ecosystem: npm }
-            - package_present: { name: '@sentry/browser',     ecosystem: npm }
+            - package_present: { name: sentry/sentry,         ecosystem: composer, anywhere: true }
+            - package_present: { name: sentry/sentry-symfony, ecosystem: composer, anywhere: true }
+            - package_present: { name: '@sentry/node',        ecosystem: npm,      anywhere: true }
+            - package_present: { name: '@sentry/browser',     ecosystem: npm,      anywhere: true }
       L4:
         requires:
           any_of:
