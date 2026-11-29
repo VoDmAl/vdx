@@ -144,13 +144,17 @@ checks them»), хотя в пакет `018bb15` не входит, а комм�
       нет; check: `/vdm:intercom check` — 2026-11-22 (`commit-line-wait-hook-assigned-outcome`): на m3 21.11 19:25 EST
       `git hook list` — 0 и `echelon-commit-wait`, `git hook run … pre-commit-line` — 0 за 1 с, индекс и HEAD не
       тронуты; путь «ветка доезжает во время ожидания» вживую не прогнан — ждут, пока случится сам; мяч — nobody
-- [ ] ai-dev-plugins — Stop-хук git-guard (`--check-handoff`, vdm-git 2.30.0) назвал чужой строку этой же сессии из
+- [x] ai-dev-plugins — Stop-хук git-guard (`--check-handoff`, vdm-git 2.30.0) назвал чужой строку этой же сессии из
       соседнего репо (`vdx-rubric-vodmal`, 21.11): ищет только в репо cwd; предложено искать токен по каталогу сессии —
       when: их ответ на `git-guard-handoff-other-repo`, срока нет; check: `/vdm:intercom check` — 2026-11-22 первый
       ответ (`git-guard-handoff-other-repo-outcome`): пропуск, не замысел; нужен и корень соседнего репо (в `.meta` его
       нет, есть в `sh/<токен>.sh`); кристалл ai-dev-plugins `git-guard-handoff-other-repo` (ready, основная сессия
       владельца), red-тесты. Пока правки нет, совет хука «Run git-guard-prepare again» на такую строку ложный,
-      `--supersede` не нужен. Ждём итог с коммитом — when: их письмо, срока нет; check: `/vdm:intercom check`
+      `--supersede` не нужен. Ждём итог с коммитом — when: их письмо, срока нет; check: `/vdm:intercom check` — 2026-11-28 итог
+      (`git-guard-handoff-other-repo-fixed`, на оба письма): vdm-git 2.32.0, ai-dev-plugins `a371be6` — `--check-handoff`
+      ищет токен по всему каталогу сессии, ждёт ли строка — спрашивает в репо, где её готовили (запись `.base`, с
+      2.31.0); строку сессии из соседнего репо или worktree Stop-хук своей и считает; `--pending` и напоминание называют
+      такую строку с её корнем, когда в репо папки сессии ничего не ждёт. Подготовка до 2.31.0 ответа не получает
 - [x] ai-dev-plugins — строка git-guard `1795307155-96909` (коммит учёта v1.18.0) осталась ждущей, хотя её пути ушли в
       `0dc6307` (22.11, другая сессия vdx, в `origin/main`): 28.11 короткий вызов — шаг `pre-commit-line` 0, `git
       commit` «nothing to commit»; `--pending` и напоминание держат строку, `--verify-last` — «not committed yet»,
