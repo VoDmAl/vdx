@@ -512,13 +512,20 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       (`a343f81`, код `499113e`); m3 и lft на 0.75.0; npm-версия: клон сайта на Grav —
       `site-deploy` L4, `site-share-card` L3, `branch-protection` L4; vorobyev.org на lft —
       `branch-protection` L4. Обещание og-image-generator (L2 по хосту) выполнено — итог им.
-- [ ] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
+- [x] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
       хук плагина, скилл `vdx:new-project` (плагин — `version` в
       `plugin/.claude-plugin/plugin.json`). Код, хук, скилл готовы 2026-11-29 (Decision Log
       #11, `cli/src/audit-check.ts`, `plugin/skills/new-project/SKILL.md`, плагин 0.16.0);
       остаётся: коммит, `vdx push`, `vdx publish minor` (0.76.0), станции; check: на станции с
       0.76 и плагином 0.16 новая сессия в пустом репо получает строку «a new project without a
       vdx manifest».
+      **Выпущено 2026-11-29:** CLI 0.76.0 (`a505411`, код `587b0e9`), плагин 0.16.0 в `main`;
+      m3 и lft на 0.76.0; `vdx audit --check` из npm на пустом репо и хук из репо с npm-vdx —
+      строка «a new project without a vdx manifest» в `additionalContext`.
+- [ ] Плагин 0.16.0 на станциях вживую: в кеше Claude Code на m3 — 0.15.16 (маркетплейс ещё не
+      подтянул) — when: обновление маркетплейса на станции; check: каталог
+      `~/.claude/plugins/cache/vodmal-claude-code-marketplace/vdx/0.16.0` и новая сессия в
+      пустом репо со строкой хука.
 - [ ] Выпуск 5: перевод действующих сайтов на стандарт (`vdx init --kind site`
       их агентами), mediko — через mediko-hq — when: слово владельца после
       выпуска 4.
