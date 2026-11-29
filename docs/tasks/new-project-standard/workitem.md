@@ -472,10 +472,11 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       **Выпущено 2026-11-28:** CLI 0.74.0 (`e422403`, код `2d8c288`); m3 на 0.74.0 —
       пустой репо: «What next» и «no manifest names a baseline: `vdx init`», сайт на
       Grav — 13 осей с шагом.
-- [ ] lft на 0.74.0: в 22:40 не отвечала по ssh (timeout на 22-м порту) — when: lft
+- [x] lft на 0.74.0: в 22:40 не отвечала по ssh (timeout на 22-м порту) — when: lft
       снова в сети (или ближайший topgrade, версия не закреплена); check:
       `ssh lft vdx --version` — 0.74.0, иначе `ssh lft npm update -g @vodmal/vdx-cli --prefer-online`.
-- [ ] Выпуск 3 (ТЗ Р2–Р5): `kind`, `url`, `kinds.site`, оси `site-deploy` и
+      **2026-11-29:** lft ответила (0.73.0), обновлена сразу до 0.75.0.
+- [x] Выпуск 3 (ТЗ Р2–Р5): `kind`, `url`, `kinds.site`, оси `site-deploy` и
       `site-share-card` (L2 — по хосту `og:image`, не по пути: поправка к
       Decision Log #4, обещано og-image-generator в `site-share-card-l2-host-outcome`),
       калибровка целей по трём сайтам (сет minor). Код, сет и сверка готовы 2026-11-28
@@ -483,6 +484,10 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       владельцу), коммит CLI, `vdx push`, `vdx publish minor` (0.75.0), станции; check:
       `vdx audit` сайта на Grav из npm-версии с `kind = "site"` в клоне — `site-deploy` L4,
       `site-share-card` L3.
+      **Выпущено 2026-11-29:** сет `v1.21.0` (`9fca9ee`, тег на GitHub), CLI 0.75.0
+      (`a343f81`, код `499113e`); m3 и lft на 0.75.0; npm-версия: клон сайта на Grav —
+      `site-deploy` L4, `site-share-card` L3, `branch-protection` L4; vorobyev.org на lft —
+      `branch-protection` L4. Обещание og-image-generator (L2 по хосту) выполнено — итог им.
 - [ ] Выпуск 4: `vdx init --kind`, init с audit в конце, `vdx audit --check`,
       хук плагина, скилл `vdx:new-project` (плагин — `version` в
       `plugin/.claude-plugin/plugin.json`).
