@@ -369,12 +369,18 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       копия в `cli/rubric/` и зеркало), предикаты — `cli/src/predicates.ts`,
       `cli/src/facts.ts`; check: audit сайта A — `ci` L4, `observability` L3;
       vorobyev.org — `static-analysis` выше L0.
-- [ ] Выпуск 2 (ТЗ Р1, Р7, Р8): «Что дальше» и `hint` в формате рубрики, шапка
+- [x] Выпуск 2 (ТЗ Р1, Р7, Р8): «Что дальше» и `hint` в формате рубрики, шапка
       с версией оценки, стек `unknown` — «не проверено»; спеки
       `docs/specs/rubric-format.md`, `mcp-api.md` — код и тесты готовы 2026-11-28
       (Decision Log #6, `cli/src/next-step.ts`); остаётся: коммит, `vdx push`,
       `vdx publish minor` (0.74.0) владельцем, станции; check: `vdx audit` пустого
       репо из npm-версии — раздел «What next» с `vdx init --stack`.
+      **Выпущено 2026-11-28:** CLI 0.74.0 (`e422403`, код `2d8c288`); m3 на 0.74.0 —
+      пустой репо: «What next» и «no manifest names a baseline: `vdx init`», сайт на
+      Grav — 13 осей с шагом.
+- [ ] lft на 0.74.0: в 22:40 не отвечала по ssh (timeout на 22-м порту) — when: lft
+      снова в сети (или ближайший topgrade, версия не закреплена); check:
+      `ssh lft vdx --version` — 0.74.0, иначе `ssh lft npm update -g @vodmal/vdx-cli --prefer-online`.
 - [ ] Выпуск 3 (ТЗ Р2–Р5): `kind`, `url`, `kinds.site`, оси `site-deploy` и
       `site-share-card` (L2 — по хосту `og:image`, не по пути: поправка к
       Decision Log #4, обещано og-image-generator в `site-share-card-l2-host-outcome`),

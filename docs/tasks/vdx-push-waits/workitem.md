@@ -91,8 +91,26 @@ pre-commit-line`, а что на нём, назначает личный про�
 
 ## Sidetracks
 
+### #1. `vdx publish`: проверка `push-target` отказывает из-за коммита соседа вне `cli/`
+
+**Возникло в:** выпуск 0.74.0, 2026-11-28 (кристалл `new-project-standard`, выпуск 2)
+**Описание:** строка владельца `vdx push … && vdx publish minor`: пока шёл CI на `2d8c288`,
+соседняя сессия vdx закоммитила поверх записи в кристаллах (`018bb15`, только
+`docs/tasks/`). `vdx push` протолкнул `2d8c288`, а `vdx publish` отказал на
+`push-target` («1 local commit(s) are not on origin/main… npm would get them before CI
+checks them»), хотя в пакет `018bb15` не входит, а коммит выпуска и так идёт через
+`vdx-gate/main` с CI. Ушёл лишний круг CI (~6 мин) и вторая строка владельцу.
+Кандидат правки: `push-target` считает только коммиты, что меняют каталог пакета
+(`cli/` — `files` из `package.json`); прочие уходят в `main` вместе с коммитом выпуска
+через гейт. Решить, не ослабляет ли это гарантию «npm не раньше CI».
+
+**Status:** open
+
 ## Next actions
 
+- [ ] Sidetrack #1: решить, считает ли `push-target` у `vdx publish` только коммиты, что меняют пакет
+      (`cli/`), и сделать (тест: коммит соседа в `docs/tasks/` поверх отправленного — выпуск идёт) — when:
+      владелец или сессия, что возьмёт релизный инструмент; срока нет.
 - [x] Запись сета `vdx-rubric-vodmal` (minor): хук на `pre-commit-line` с обёрткой echelon, зеркало,
       `DEFAULT_BASELINE`; `vdx doctor --fix` на m3 и lft; итоги echelon и ai-dev-plugins — when: письмо echelon с путём
       `commit-wait-wrapper.sh` и кодом «не доехало» (их основная сессия, срока нет); check: `/vdm:intercom check`.
