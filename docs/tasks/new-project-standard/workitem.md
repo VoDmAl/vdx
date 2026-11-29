@@ -329,12 +329,14 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 - [x] Decision Log #3, п. 3: в шагах агента, создающего проект, — шаги вне
       репозитория письмом штабу (`echelon hq <корень>`), не руками агента: Sentry
       (учётка и DSN — владелец, сбор — echelon), связь с зоной, строка `head:`.
-- [ ] Выпуск 1 — что сделано 2026-11-28 (Decision Log #5): сет `v1.20.1` в
-      `vdx-rubric-vodmal` (не закоммичен — строка владельца, тег, push), CLI —
+- [x] Выпуск 1 — что сделано 2026-11-28 (Decision Log #5): сет `v1.20.1` в
+      `vdx-rubric-vodmal` (`adfe028`, тег `v1.20.1` на GitHub), CLI —
       `anywhere` у `package_present`, `composer -d`, копия рубрики, зеркало,
-      `DEFAULT_BASELINE`. Остаётся: коммит и тег сета, `vdx push`, `vdx publish
-      minor` (0.73.0) владельцем, обновление станций; check: после выпуска
+      `DEFAULT_BASELINE` (`7a35815`, в `main` после CI). Остаётся: `vdx publish
+      minor` (0.73.0) владельцем — `--dry-run` проходит, обновление станций; check: после выпуска
       `vdx audit` сайта на Grav из npm-версии — `ci` L4, `observability` L3.
+      **Выпущено 2026-11-28:** CLI 0.73.0 (`b7b74fa`), m3 и lft на 0.73.0; npm-версия на
+      обеих — сайт на Grav `ci` L4, `observability` L3, vorobyev.org `static-analysis` L1.
 - [x] Выпуск 1 (ТЗ Р6), остальное: шаблон `ci` узнаёт
       `composer --working-dir=<dir> test`, `static-analysis` узнаёт mago, корень
       CMS не манифест проекта — сет patch (`vdx-rubric-vodmal` сначала, потом
