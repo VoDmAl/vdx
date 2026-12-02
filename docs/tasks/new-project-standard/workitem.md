@@ -5,7 +5,7 @@ description: "Снять стандарт с самых свежих репо и
 status: in-progress
 session-type: research
 created: 2026-11-27
-last-updated: 2026-11-28
+last-updated: 2026-11-30
 ---
 
 # Стандарт проекта: диагностика и создание нового проекта агентом
@@ -418,6 +418,25 @@ vorobyev.name; t23b-program — www.t23b.org; mediko-hq — mediko. telegram.vor
 сессию.
 **Implication:** три письма (infra-hq, t23b-program, mediko-hq); итоги — Next actions.
 
+### #13 / 2026-11-30 / WordPress: плагин Sentry засчитан на L2 и L3 `observability` (сет v1.23.0)
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** письмо агента блога evermind `vdx/evermind-observability-wordpress` (2026-11-30): L2 ищет
+monolog, а ошибки блога идут в Sentry плагином `wpackagist-plugin/wp-sentry-integration` 8.12.0 из корневого
+`composer.json`. Сверено в репо блога на m3: плагин в `require`, его каталог в git не лежит (отслеживается
+только mu-плагин `wp-content/mu-plugins/wp-sentry-integration.php`), так что `anywhere` из v1.20.1 его
+`sentry/sentry` не видит. `vdx audit --rubric <сет v1.23.0>`: evermind — L1 → L3 (цель L3); vdx, www.t23b.org,
+telegram.vorobyev.name — без изменений. Сессия intercom vdx.
+**Context:** у WordPress ни ядро, ни плагины не пишут библиотекой логов (PHP `error_log`); monolog ради
+предиката — пакет, которым ничто не пользуется, а без L2 ось по дельтам не доходит до L3.
+**Выбор:** пакет плагина — в `any_of` L2 и L3. Отвергнуто: `roots/wordpress` на L2 — голый WordPress
+получил бы уровень логов, которых у него нет; WordPress без плагина остаётся L1.
+**Why:** решение v1.20.1 («Sentry, поставленный плагином CMS, засчитывается») доведено до WordPress, где плагин
+ставится из wpackagist, а не лежит в git.
+**Implication:** сет v1.23.0 (`fd473f8`). `vdx audit` читает сет, вшитый в CLI, — у evermind L3 появится с
+выпуском vdx, который его вшивает (кристалл `plugins-by-project-class`, Next actions).
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -457,6 +476,34 @@ PHP-стека; при обходе репо проверить, у кого и�
 **Status:** resolved 2026-11-28 → Decision Log #4, п. 4: `/healthz`, Deployer,
 smoke-тест с откатом — у всех трёх сайтов infra-hq, у mediko Deployer руками;
 ось `site-deploy` для класса `site`, не для стека PHP.
+
+### #4. `vdx init`: «Добавь тиски» — опечатка и русский в английском выводе
+
+**Возникло в:** `vdx init … --kind site --dry-run` в репо блога evermind, 2026-11-29 (сессия intercom)
+**Описание:** когда глаголы не нашлись, `init` печатает `> Not mapped: up, down, … Добавь тиски в
+\`mise.toml\` вручную.` (`cli/src/init.ts:527`): «тиски» вместо «задачи», и строка по-русски посреди
+английского вывода. Агенты сайтов увидят её на первом шаге стандарта (у evermind и www.vrbv.us
+`mise.toml` нет). Правка — одна строка по-английски, с тестом на вывод плана; основная сессия.
+
+**Status:** open
+
+### #5. `vdx init` пишет задачу npm командой composer
+
+**Возникло в:** письмо агента www.t23b.org `vdx/vdx-init-maps-missing-composer-script` (2026-11-30, vdx 0.76.0)
+**Описание:** `vdx init . --kind site --url https://www.t23b.org --dry-run` даёт `build` — `run = "composer build"`,
+`test` — `run = "composer test"`, оба «matched via exact». В `composer.json` таких скриптов нет, только
+`build:*` и `test:*`. Отправитель решил, что «exact» засчитан по префиксу группы. Причина другая (сверено в коде
+и в репо сайта на m3): `build` и `test` есть в `package.json` (`encore production --progress`, `jest`).
+`listAllTasks` (`cli/src/facts.ts:173`) сливает имена из `mise.toml`, scripts `composer.json`, scripts
+`package.json` и `Makefile` в один `Set` без источника. `renderRunCommand` (`cli/src/init.ts:121`) пишет команду
+по стеку проекта: у `php` — `composer <задача>`. Так же сломается задача из `Makefile` или из `package.json` у
+любого PHP-проекта с фронтендом. Правка: помнить источник задачи и писать команду по нему (`composer`,
+`npm run`/`pnpm run`/`yarn` по lock-файлу, `make`, `mise run`). Когда имя есть в двух источниках, назвать
+оба в alternatives. Тест — на форме сайта: `composer.json` с одними `build:*` и `test:*`, `package.json` с
+`build` и `test`, `package-lock.json`; ждём `npm run build` / `npm run test`. Основная сессия, выпуском CLI.
+Сайт от ответа не зависит: задачи в `mise.toml` правит руками его рабочая сессия (кристалл `vdx-site-standard`).
+
+**Status:** open
 
 ## Next actions
 
@@ -554,7 +601,18 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       агенту mediko (`mediko/site-standard-vdx-init`), `init` — по слову владельца; «стандарт под
       WordPress не подходит» mediko напишет vdx напрямую (`--reply-to` на бриф); CI — первый пункт
       audit — mediko не начинает без слова владельца, план идёт через mediko-hq. Ждём: infra-hq,
-      t23b-program, ответ mediko, если будет.
+      t23b-program, ответ mediko, если будет. 2026-11-29 21:55Z — infra-hq (`sites-onto-standard-outcome`):
+      брифы четырём агентам сайтов (`sites-onto-standard` в ящике каждого, без `waits` — возьмут в сессии
+      владельца), адрес vorobyev.name — `https://vorobyev.name` (www — 301 на него); у всех четырёх на m3 в
+      `master` 1–2 коммита не в origin, уйдут тем же push. Их вопрос — блог WordPress evermind
+      (`wordpress.vorobyev.name`, `https://vorobyev.name/evermind/`, в зоне штаба с 28.11): ответ 2026-11-29 —
+      класс `site` (DL #12 — сайты зоны), шаг `vdx init . --kind site --url https://vorobyev.name/evermind/`,
+      `mise.toml` там нет, `--dry-run` на m3 — php, ни одного глагола: в `composer.json` нет scripts, задачи
+      руками. 2026-11-29 21:57Z — t23b-program (`t23b-onto-site-standard-outcome`): relay агенту www.t23b.org
+      (`t23b-site-standard`), итог агент шлёт штабу t23b-program. Ждём: итоги агентов сайтов через их штабы.
+      2026-11-30 (сессия intercom): infra-hq (`evermind-onto-site-standard-outcome`) передал шаг агенту
+      evermind; тот поставил `kind = "site"` и спросил про `observability` под WordPress — ответ сетом v1.23.0
+      (Decision Log #13). Агент www.t23b.org прислал баг `init` — Sidetrack #5; `init` там не запускали.
 - [x] ТЗ, § «Открыто»: что защищать у origin в gitolite (`branch-protection`
       сайта) — к выпуску 3. **Решено 2026-11-28** (Decision Log #7–#9); ТЗ, Р9. Брейншторм с владельцем 2026-11-28 (brainstorm + grill),
       факты: у 15 из 31 репо gitolite хук `github-mirror-organization` (`git push
@@ -577,6 +635,9 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
       проектам; слова владельца дословно — when: этот ход; check: `/vdm:intercom sent` —
       письмо лежит у infra-hq; итог штаба — ответом в цепочку. **Ушло 2026-11-28**
       (`infra-hq/reverse-mirror-github-origin`), сессия intercom infra-hq поднята.
+- [ ] Sidetrack #4: строка `init` о ненайденных глаголах — по-английски, без «тиски», с тестом; выпуском CLI
+- [ ] Sidetrack #5: `init` пишет команду по источнику задачи, не по стеку; тест на форме www.t23b.org; выпуском
+      CLI. После выпуска — строка агенту www.t23b.org в цепочку `vdx-init-maps-missing-composer-script`, что вышло
 - [ ] Итог infra-hq на `reverse-mirror-github-origin`: как развели (nas-info — сборщик,
       gitolite-admin — снять хуки вместе с origin, проекты — remote и тексты выкладки) и
       вопрос владельцу о доступе второго человека к www.t23b.org — when: их письмо, срока нет;
