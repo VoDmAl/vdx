@@ -471,6 +471,9 @@ JSON; что делать, когда два правила задают оди�
       тега ⏰ 2026-12-02; итог echelon — письмом в цепочку `session-start-load-outcome-vdx` — 2026-11-27:
       `infra-hq/vercel-plugin-by-project-class-done`, `echelon/session-start-load-vercel-done`, мяч ничей; их сессии
       intercom подняты на m3
+- [x] DL #12: названный `--conversation` при HQ-сессии в другом разговоре — рядом, не в неё — 2026-12-02: 0.78.0
+      (`5e018e4`, выпуск `f132993`), m3 и lft на 0.78.0; на lft сухой прогон строки листа global-auth-gap
+      `--hq --conversation 87e502f5…` — `note:`, новая сессия `global-auth-gap@lft`, HQ-сессия в `aside`
 
 ## References
 
