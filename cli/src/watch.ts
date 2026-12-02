@@ -6,8 +6,9 @@ import * as path from 'node:path';
  * cmux-sidebar-all-tmux-sessions, DL #2, #3). It runs in a tab of its own, the anchor of the cmux group «tmux»,
  * and every few seconds compares the tmux sessions of this machine and of the profile's others with what the
  * terminals of this seat show: a session no terminal here shows gets a tab in the group, attached with a plain
- * `tmux attach`; a session that ended has its tab closed; a tab the person closed is not opened again while its
- * session is the same one. cmux, tmux and ssh come in as functions — the passes are tested without them.
+ * `tmux attach`; a session that ended has its tab closed. A mirror: a tab gone — closed, or its attach ended — is
+ * opened again while the session runs; the person may move it to another group (DL #5). cmux, tmux and ssh come in
+ * as functions — the passes are tested without them.
  */
 
 /** A tmux session as the watcher sees it: where it runs, since when, its folder, the seats whose terminals show it. */
@@ -22,7 +23,11 @@ export interface WatchedSession {
 
 /** A tab the watcher opened: cmux's `id` of the workspace (its `ref` lives one run of cmux) and the session it shows. */
 export interface WatchTab {
-  id: string;
+  /**
+   * None yet: cmux's list did not have the tab right after `workspace create` answered — taken by its `ref` from
+   * the list of a later pass (m3, 2026-12-01: three tabs open, none in the memory; DL #6).
+   */
+  id?: string;
   ref: string;
   key: string;
   /** A terminal of this seat showed its session since the tab opened: the attach took. */
@@ -31,18 +36,16 @@ export interface WatchTab {
   passes?: number;
 }
 
-/** What the watcher keeps between its passes and its runs: its tabs, the tabs closed by hand, sessions not shown yet. */
+/** What the watcher keeps between its passes and its runs: its tabs, sessions not shown yet, tabs that did not attach. */
 export interface WatchMemory {
   tabs: WatchTab[];
-  /** Sessions whose tab the person closed: not opened again while the session is the same one (DL #2). */
-  closed: string[];
   /** Passes in a row a session has gone with no terminal of this seat on it. */
   unshown: Record<string, number>;
   /** Sessions whose tab did not attach: not opened again before this moment, ms. */
   retryAt?: Record<string, number>;
 }
 
-export const emptyMemory = (): WatchMemory => ({ tabs: [], closed: [], unshown: {} });
+export const emptyMemory = (): WatchMemory => ({ tabs: [], unshown: {} });
 
 /** One session, whatever its name says: the machine, the name and the moment it was created. */
 export const keyOf = (s: { machine: string; session: string; created: number }): string =>
@@ -58,89 +61,119 @@ const ATTACH_PASSES = 2;
 const RETRY_MS = 300_000;
 
 /**
- * One pass, decided from what the machines and cmux said (DL #3). A machine that did not answer says nothing: its
- * sessions get no tab, its tabs are not closed, what the person closed there is remembered as it was. `warm` — past
- * the first seconds of the watcher's run: after cmux restarts, `--restore` and `--tab` bring the tabs back first
- * (п. 7), and the watcher opens nothing before them.
+ * One pass, decided from what the machines and cmux said (DL #3, #5, #6). The watcher is a mirror: every session of
+ * the machines that no terminal of this seat shows gets one tab, and nothing the person does to a tab hides the
+ * session — a tab gone is opened again (the owner, 2026-12-01: «на то оно и зеркало»). A machine that did not
+ * answer says nothing: its sessions get no tab, its tabs are not closed. Only the machines read this pass (`fresh`)
+ * move the counts: another machine is read every few passes, and a count on its old answer opened a tab for a
+ * session attached since and closed a tab still attaching. `warm` — past the first seconds of the watcher's run:
+ * after cmux restarts, `--restore` and `--tab` bring the tabs back first (п. 7), and the watcher opens nothing
+ * before them.
  */
 export function planPass(input: {
   seat: string;
-  /** The machines whose sessions came this pass. */
+  /** The machines whose sessions are known this pass — read now, or a few passes ago. */
   answered: string[];
+  /** Of them, the machines read this very pass. */
+  fresh: string[];
   sessions: WatchedSession[];
-  /** The `id`s of the workspaces cmux has now. */
-  workspaces: Set<string>;
+  /** The workspaces cmux has now. */
+  workspaces: { id: string; ref: string }[];
   memory: WatchMemory;
   warm: boolean;
   now: number;
 }): {
   open: WatchedSession[];
+  /** Tabs to close: their session ended, another terminal here shows it, or the attach did not take. */
   close: WatchTab[];
-  closedByHand: WatchTab[];
-  /** Its session was shown, then no longer: detached in it — closed, and remembered as closed by hand. */
-  detached: WatchTab[];
-  /** It never showed its session: the attach did not take — closed, opened again after RETRY_MS. */
+  /** Gone from cmux after showing its session — closed, or its attach ended (an ssh that broke, a detach). */
+  gone: WatchTab[];
+  /** Another terminal of this seat shows its session: the mirror gives one — this tab closes. */
+  doubled: WatchTab[];
+  /** Its terminal went over to another session: left alone (the person may work there) and forgotten. */
+  left: WatchTab[];
+  /** It never showed its session — closed, or gone at once: opened again after RETRY_MS. */
   failed: WatchTab[];
   memory: WatchMemory;
 } {
   const answered = new Set(input.answered);
+  const fresh = new Set(input.fresh);
   const byKey = new Map(input.sessions.map((s) => [keyOf(s), s]));
   const known = (key: string) => answered.has(machineOfKey(key));
+  const isFresh = (key: string) => fresh.has(machineOfKey(key));
+  const ids = new Set(input.workspaces.map((w) => w.id));
+  const idOfRef = new Map(input.workspaces.map((w) => [w.ref, w.id]));
   const tabs: WatchTab[] = [];
   const close: WatchTab[] = [];
-  const closedByHand: WatchTab[] = [];
-  const detached: WatchTab[] = [];
+  const gone: WatchTab[] = [];
+  const doubled: WatchTab[] = [];
+  const left: WatchTab[] = [];
   const failed: WatchTab[] = [];
-  const closed = new Set(input.memory.closed);
   const retryAt: Record<string, number> = {};
   for (const [key, at] of Object.entries(input.memory.retryAt ?? {}))
     if (at > input.now && !(known(key) && !byKey.has(key))) retryAt[key] = at;
-  for (const tab of input.memory.tabs) {
+  for (const old of input.memory.tabs) {
+    const id = old.id ?? idOfRef.get(old.ref);
+    const tab = id ? { ...old, id } : old;
     const s = byKey.get(tab.key);
-    if (!input.workspaces.has(tab.id)) {
-      // The tab is gone and its session is the same one: the person closed it — when it showed the session. One that
-      // never attached was empty: closing it says nothing of the session (2026-11-28: eight such tabs closed after
-      // the first run were taken for the person's word, and their sessions got no tab again).
-      if (s && tab.seen) {
-        closed.add(tab.key);
-        closedByHand.push(tab);
-      }
-    } else if (known(tab.key) && !s) close.push(tab);
-    else if (!s) tabs.push(tab);
-    else if (s.openAt.includes(input.seat)) tabs.push({ ...tab, seen: true, passes: 0 });
-    else if (tab.seen) {
-      // Shown, then no longer: detached in it — the person's leaving, as a tab closed by hand.
+    // A tab cmux has not listed yet is taken as there: it counts its passes like any new one.
+    if (tab.id && !ids.has(tab.id)) {
+      if (s && !tab.seen) {
+        // Its command ended at once — an ssh refused: cmux closes such a tab itself.
+        failed.push(tab);
+        retryAt[tab.key] = input.now + RETRY_MS;
+      } else if (s) gone.push(tab);
+      continue;
+    }
+    if (known(tab.key) && !s) {
       close.push(tab);
-      detached.push(tab);
-      closed.add(tab.key);
-    } else if ((tab.passes ?? 0) + 1 >= ATTACH_PASSES) {
+      continue;
+    }
+    if (!s) {
+      tabs.push(tab);
+      continue;
+    }
+    const here = s.openAt.filter((seat) => seat === input.seat).length;
+    if (here > 1 && tab.seen) {
+      close.push(tab);
+      doubled.push(tab);
+    } else if (here > 0) tabs.push({ ...tab, seen: true, passes: 0 });
+    else if (tab.seen) left.push(tab);
+    else if (!isFresh(tab.key)) tabs.push(tab);
+    else if ((tab.passes ?? 0) + 1 >= ATTACH_PASSES) {
       // Never shown: the attach in it did not take — no dead tab left; tried again later.
       close.push(tab);
       failed.push(tab);
       retryAt[tab.key] = input.now + RETRY_MS;
     } else tabs.push({ ...tab, passes: (tab.passes ?? 0) + 1 });
   }
-  // A session that ended, or was started again, is a new one: what was closed of the old one is forgotten.
-  for (const key of [...closed]) if (known(key) && !byKey.has(key)) closed.delete(key);
   const withTab = new Set(tabs.map((t) => t.key));
   const unshown: Record<string, number> = {};
   const open: WatchedSession[] = [];
   for (const s of input.sessions) {
     const key = keyOf(s);
-    if (s.openAt.includes(input.seat) || withTab.has(key) || closed.has(key) || retryAt[key] !== undefined) continue;
-    const passes = (input.memory.unshown[key] ?? 0) + 1;
+    if (s.openAt.includes(input.seat) || withTab.has(key) || retryAt[key] !== undefined) continue;
+    const before = input.memory.unshown[key];
+    if (!isFresh(key)) {
+      if (before !== undefined) unshown[key] = before;
+      continue;
+    }
+    const passes = (before ?? 0) + 1;
     if (passes >= UNSHOWN_PASSES && input.warm) open.push(s);
     else unshown[key] = passes;
   }
   // The count of a machine that did not answer stays as it was.
   for (const [key, n] of Object.entries(input.memory.unshown)) if (!known(key)) unshown[key] = n;
-  return { open, close, closedByHand, detached, failed, memory: { tabs, closed: [...closed], unshown, retryAt } };
+  return { open, close, gone, doubled, left, failed, memory: { tabs, unshown, retryAt } };
 }
+
+/** The JSON object in what cmux said: its notices on stderr come in the same text (`runCmux`). */
+const jsonIn = (out: string): unknown => JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
 
 /** The `id` and `ref` of each workspace in the output of `cmux workspace list --json` (cmux 0.65). */
 export function parseWorkspaces(out: string): { id: string; ref: string }[] | null {
   try {
-    const parsed = JSON.parse(out) as { workspaces?: unknown };
+    const parsed = jsonIn(out) as { workspaces?: unknown };
     if (!Array.isArray(parsed.workspaces)) return null;
     return (parsed.workspaces as unknown[]).flatMap((w) => {
       const id = (w as { id?: unknown }).id;
@@ -154,13 +187,13 @@ export function parseWorkspaces(out: string): { id: string; ref: string }[] | nu
 
 /** The ref cmux prints for a workspace it made: `OK workspace:1000050059`. */
 export function parseCreated(out: string): string | null {
-  return out.match(/\bOK (workspace:\d+)/)?.[1] ?? null;
+  return out.match(/\bOK (?:workspace=)?(workspace:\d+)/)?.[1] ?? null;
 }
 
 /** The group named `name` in `cmux workspace-group list --json`: its ref and the refs of its members. */
 export function findGroup(out: string, name: string): { ref: string; members: string[] } | null {
   try {
-    const parsed = JSON.parse(out) as { groups?: unknown };
+    const parsed = jsonIn(out) as { groups?: unknown };
     if (!Array.isArray(parsed.groups)) return null;
     for (const g of parsed.groups as { name?: unknown; ref?: unknown; member_workspace_refs?: unknown }[]) {
       if (g.name !== name || typeof g.ref !== 'string') continue;
@@ -317,17 +350,23 @@ export function watch(config: WatchConfig, deps: WatchDeps): number {
     return 4;
   }
   const started = deps.now();
-  // Its tabs from a run before, while cmux is the same: an `id` cmux no longer has is simply forgotten.
-  let memory: WatchMemory = before?.memory ?? emptyMemory();
+  // Its tabs from a run before, while cmux is the same: one cmux no longer has is simply forgotten. A memory
+  // written before 0.77 also held `closed` — the tabs closed by hand, which a mirror has not (DL #5): dropped.
+  const kept = before?.memory;
+  let memory: WatchMemory = kept
+    ? { tabs: kept.tabs ?? [], unshown: kept.unshown ?? {}, retryAt: kept.retryAt ?? {} }
+    : emptyMemory();
   const firstList = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out);
   if (firstList) {
     const ids = new Set(firstList.map((w) => w.id));
-    memory = { ...memory, tabs: memory.tabs.filter((t) => ids.has(t.id)) };
+    const refs = new Set(firstList.map((w) => w.ref));
+    memory = { ...memory, tabs: memory.tabs.filter((t) => (t.id ? ids.has(t.id) : refs.has(t.ref))) };
   }
   const others = config.machines.filter((m) => m !== config.here);
   deps.log(
     `vdx ai --watch: the tmux sessions of ${[config.here, ...others].join(', ')} that no terminal here shows get a tab ` +
-      `in the group «${WATCH_GROUP}»; a tab you close stays closed while its session runs. Ctrl-C ends the watch`,
+      `in the group «${WATCH_GROUP}» — a mirror: a tab closed while its session runs comes back, move it to any ` +
+      `group instead. Ctrl-C ends the watch`,
   );
   let remoteCache = new Map<string, WatchedSession[] | null>();
   const silentSaid = new Set<string>();
@@ -335,17 +374,21 @@ export function watch(config: WatchConfig, deps: WatchDeps): number {
     if (pass > 0) deps.sleep(config.passMs);
     const sessions: WatchedSession[] = [];
     const answered: string[] = [];
+    const fresh: string[] = [];
     const local = deps.local();
     if (local) {
       sessions.push(...local);
       answered.push(config.here);
+      fresh.push(config.here);
     }
-    if (pass % config.remoteEvery === 0) remoteCache = new Map(others.map((m) => [m, deps.remote(m)]));
+    const asked = pass % config.remoteEvery === 0;
+    if (asked) remoteCache = new Map(others.map((m) => [m, deps.remote(m)]));
     for (const m of others) {
       const theirs = remoteCache.get(m) ?? null;
       if (theirs) {
         sessions.push(...theirs);
         answered.push(m);
+        if (asked) fresh.push(m);
         silentSaid.delete(m);
       } else if (!silentSaid.has(m)) {
         deps.log(`  ${m} does not answer (or its vdx is older than --sessions): its sessions wait`);
@@ -357,20 +400,22 @@ export function watch(config: WatchConfig, deps: WatchDeps): number {
     const plan = planPass({
       seat: config.seat,
       answered,
+      fresh,
       sessions,
-      workspaces: new Set(list.map((w) => w.id)),
+      workspaces: list,
       memory,
       warm: deps.now() - started >= config.warmMs,
       now: deps.now(),
     });
     memory = plan.memory;
-    for (const tab of plan.closedByHand)
-      deps.log(`  ${label(tab.key)}: tab closed — not opened again while the session is the same one`);
-    for (const tab of plan.detached)
-      deps.log(`  ${label(tab.key)}: detached in its tab — closed, not opened again while the session is the same one`);
+    for (const tab of plan.gone)
+      deps.log(`  ${label(tab.key)}: its tab is gone while the session runs — a new one if no terminal here shows it`);
+    for (const tab of plan.doubled) deps.log(`  ${label(tab.key)}: another terminal here shows it — its tab closed`);
+    for (const tab of plan.left)
+      deps.log(`  ${label(tab.key)}: its tab went over to another session — left as it is, the session gets a new one`);
     for (const tab of plan.failed)
-      deps.log(`  ✗ ${label(tab.key)}: its tab did not attach — closed; tried again in ${RETRY_MS / 60_000} min`);
-    const quiet = new Set([...plan.detached, ...plan.failed]);
+      deps.log(`  ✗ ${label(tab.key)}: its tab did not attach — tried again in ${RETRY_MS / 60_000} min`);
+    const quiet = new Set([...plan.doubled, ...plan.failed]);
     for (const tab of plan.close) {
       deps.cmux(['workspace', 'close', tab.ref]);
       if (!quiet.has(tab)) deps.log(`  ${label(tab.key)}: the session ended — its tab closed`);
@@ -389,14 +434,13 @@ export function watch(config: WatchConfig, deps: WatchDeps): number {
       ];
       const res = deps.cmux(args);
       const ref = res.status === 0 ? parseCreated(res.out) : null;
-      const id = ref
-        ? parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out)?.find((w) => w.ref === ref)?.id
-        : undefined;
-      if (!ref || !id) {
+      if (!ref) {
         deps.log(`  ✗ ${label(keyOf(s))}: cmux did not open its tab — ${res.out.trim().split('\n')[0] ?? ''}`);
         continue;
       }
-      memory.tabs.push({ id, ref, key: keyOf(s) });
+      // Its `id` now if cmux's list has the tab already; else a later pass takes it by `ref` (DL #6).
+      const id = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out)?.find((w) => w.ref === ref)?.id;
+      memory.tabs.push({ ...(id ? { id } : {}), ref, key: keyOf(s) });
       deps.log(`  ${label(keyOf(s))}: no terminal here showed it — a tab in «${WATCH_GROUP}»`);
     }
     writeState(deps.stateFile, { pid: deps.pid, started, workspace: own, memory });

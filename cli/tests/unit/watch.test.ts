@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { attachingSeat } from '../../src/ai.ts';
 import {
   attachCommand,
   emptyMemory,
@@ -70,7 +71,12 @@ describe('cmux answers, as cmux 0.65.2 gives them', () => {
       { id: 'A-1', ref: 'workspace:1' },
     ]);
     expect(parseWorkspaces('Error: ERROR: Access denied')).toBeNull();
+    // A notice on stderr comes in the same text: the JSON is still read.
+    expect(
+      parseWorkspaces(`${workspaceList(workspace('A-1', 'workspace:1', 'HQ'))}\nnotice: update available\n`),
+    ).toEqual([{ id: 'A-1', ref: 'workspace:1' }]);
     expect(parseCreated('OK workspace:1000050059\n')).toBe('workspace:1000050059');
+    expect(parseCreated('OK workspace=workspace:12 window=window:1 index=3\n')).toBe('workspace:12');
     expect(parseCreated('Error: no such group')).toBeNull();
     const groups = groupList(
       { ref: 'workspace_group:1', name: 'HQ', members: ['workspace:1'] },
@@ -81,18 +87,20 @@ describe('cmux answers, as cmux 0.65.2 gives them', () => {
   });
 });
 
-describe('planPass: which sessions get a tab, which tabs go (DL #2, #3)', () => {
+describe('planPass: a mirror — which sessions get a tab, which tabs go (DL #3, #5, #6)', () => {
   const pass = (over: Partial<Parameters<typeof planPass>[0]>) =>
     planPass({
       seat: 'm3',
       answered: ['m3', 'lft'],
+      fresh: ['m3', 'lft'],
       sessions: [],
-      workspaces: new Set(),
+      workspaces: [],
       memory: emptyMemory(),
       warm: true,
       now: 1_000_000,
       ...over,
     });
+  const ws = (...ids: string[]) => ids.map((id, i) => ({ id, ref: `workspace:${9 + i}` }));
 
   it('a session no terminal here shows: a tab on its second pass, never while the watch is new; one shown here — none', () => {
     const s = session();
@@ -108,67 +116,101 @@ describe('planPass: which sessions get a tab, which tabs go (DL #2, #3)', () => 
     ]);
   });
 
-  it('the session ended: its tab closes; the tab gone while the session runs: closed by hand, and stays closed', () => {
+  it('the session ended: its tab closes; the tab gone while the session runs: the session gets a tab again', () => {
     const s = session();
     const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(s), seen: true };
     const memory = { ...emptyMemory(), tabs: [tab] };
-    expect(pass({ sessions: [], workspaces: new Set(['W-1']), memory }).close).toEqual([tab]);
-    // A tab that never showed its session, closed: it was empty — forgotten, and the session gets a tab again.
-    const empty = pass({
-      sessions: [s],
-      workspaces: new Set(),
-      memory: { ...emptyMemory(), tabs: [{ ...tab, seen: false }] },
-    });
-    expect(empty.closedByHand).toEqual([]);
-    expect(empty.memory.closed).toEqual([]);
-    expect(empty.memory.tabs).toEqual([]);
-    const byHand = pass({ sessions: [s], workspaces: new Set(), memory });
-    expect(byHand.closedByHand).toEqual([tab]);
-    expect(byHand.memory.closed).toEqual([keyOf(s)]);
-    let m = byHand.memory;
-    for (let i = 0; i < 3; i++) {
-      const p = pass({ sessions: [s], memory: m });
-      expect(p.open).toEqual([]);
-      m = p.memory;
-    }
-    // Started again under the same name: another session, and the memory of the old one goes.
-    const again = session({ created: s.created + 60 });
-    const p1 = pass({ sessions: [again], memory: m });
-    expect(p1.memory.closed).toEqual([]);
-    expect(pass({ sessions: [again], memory: p1.memory }).open).toEqual([again]);
+    expect(pass({ sessions: [], workspaces: ws('W-1'), memory }).close).toEqual([tab]);
+    // Closed by the person, or its attach ended — an ssh that broke, a detach: a mirror has no «closed» (DL #5).
+    const p1 = pass({ sessions: [s], memory });
+    expect(p1.gone).toEqual([tab]);
+    expect(p1.memory.tabs).toEqual([]);
+    expect(p1.memory).not.toHaveProperty('closed');
+    expect(p1.open).toEqual([]);
+    expect(pass({ sessions: [s], memory: p1.memory }).open).toEqual([s]);
   });
 
-  it('a machine that did not answer: its tabs stay, its sessions wait, what was closed there is remembered', () => {
+  it('a tab gone without ever showing its session: its attach ended at once — tried again after a pause', () => {
+    const s = session();
+    const p = pass({
+      sessions: [s],
+      memory: { ...emptyMemory(), tabs: [{ id: 'W-1', ref: 'workspace:9', key: keyOf(s) }] },
+    });
+    expect(p.failed).toEqual([expect.objectContaining({ id: 'W-1' })]);
+    expect(p.close).toEqual([]);
+    expect(pass({ sessions: [s], memory: { ...p.memory, unshown: { [keyOf(s)]: 5 } } }).open).toEqual([]);
+    expect(
+      pass({ sessions: [s], memory: { ...p.memory, unshown: { [keyOf(s)]: 1 } }, now: 1_000_000 + 301_000 }).open,
+    ).toEqual([s]);
+  });
+
+  it('another terminal here shows the session: its tab closes — one per session; the session is not opened again', () => {
+    const s = session({ openAt: ['m3', 'lft', 'm3'] });
+    const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(s), seen: true };
+    const p = pass({ sessions: [s], workspaces: ws('W-1'), memory: { ...emptyMemory(), tabs: [tab] } });
+    expect(p.doubled).toEqual([tab]);
+    expect(p.close).toEqual([tab]);
+    expect(p.memory.tabs).toEqual([]);
+    expect(pass({ sessions: [session({ openAt: ['m3', 'lft'] })], memory: p.memory }).open).toEqual([]);
+    // A terminal of another machine is not one of this seat: the tab stays.
+    const one = pass({
+      sessions: [session({ openAt: ['m3', 'lft'] })],
+      workspaces: ws('W-1'),
+      memory: { ...emptyMemory(), tabs: [tab] },
+    });
+    expect(one.close).toEqual([]);
+    expect(one.memory.tabs).toEqual([{ ...tab, passes: 0 }]);
+  });
+
+  it('a machine that did not answer: its tabs stay, its sessions wait', () => {
     const there = session({ machine: 'lft', session: 'proj@lft' });
     const tab = { id: 'W-2', ref: 'workspace:10', key: keyOf(there) };
     const p = pass({
       answered: ['m3'],
+      fresh: ['m3'],
       sessions: [],
-      workspaces: new Set(['W-2']),
-      memory: {
-        tabs: [tab],
-        closed: [keyOf(session({ machine: 'lft', session: 'x@lft' }))],
-        unshown: { [keyOf(there)]: 1 },
-      },
+      workspaces: ws('W-2'),
+      memory: { tabs: [tab], unshown: { [keyOf(there)]: 1 } },
     });
     expect(p.close).toEqual([]);
     expect(p.memory.tabs).toEqual([tab]);
-    expect(p.memory.closed).toHaveLength(1);
     expect(p.memory.unshown).toEqual({ [keyOf(there)]: 1 });
+  });
+
+  // lft is read every third pass: a count on its old answer opened a tab for a session attached since, and took a
+  // tab still attaching over ssh for one that never would (2026-12-01, DL #6).
+  it('another machine read passes ago: its sessions and its new tabs keep their counts until it is read again', () => {
+    const there = session({ machine: 'lft', session: 'proj@lft' });
+    const stale = { fresh: ['m3'], sessions: [there] };
+    let m = emptyMemory();
+    for (let i = 0; i < 3; i++) {
+      const p = pass({ ...stale, memory: m });
+      expect(p.open).toEqual([]);
+      m = p.memory;
+    }
+    expect(m.unshown).toEqual({});
+    const tab = { id: 'W-3', ref: 'workspace:11', key: keyOf(there) };
+    m = { ...emptyMemory(), tabs: [tab] };
+    for (let i = 0; i < 3; i++) {
+      const p = pass({ ...stale, workspaces: ws('W-3'), memory: m });
+      expect(p.close).toEqual([]);
+      m = p.memory;
+    }
+    expect(m.tabs).toEqual([tab]);
+    expect(pass({ sessions: [{ ...there, openAt: ['m3'] }], workspaces: ws('W-3'), memory: m }).memory.tabs).toEqual([
+      { ...tab, seen: true, passes: 0 },
+    ]);
   });
 
   it('a new tab has two passes to attach: its session is not opened twice meanwhile; never shown — closed, retried later', () => {
     const s0 = session();
     const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(s0) };
-    const ws = new Set(['W-1']);
-    const p1 = pass({ sessions: [s0], workspaces: ws, memory: { ...emptyMemory(), tabs: [tab] } });
+    const p1 = pass({ sessions: [s0], workspaces: ws('W-1'), memory: { ...emptyMemory(), tabs: [tab] } });
     expect(p1.open).toEqual([]);
     expect(p1.close).toEqual([]);
-    const p2 = pass({ sessions: [s0], workspaces: ws, memory: p1.memory });
+    const p2 = pass({ sessions: [s0], workspaces: ws('W-1'), memory: p1.memory });
     expect(p2.failed).toEqual([expect.objectContaining({ id: 'W-1' })]);
     expect(p2.close).toEqual(p2.failed);
-    expect(p2.memory.closed).toEqual([]);
-    // Not opened again at once — after RETRY_MS.
     let m = p2.memory;
     for (let i = 0; i < 3; i++) {
       const p = pass({ sessions: [s0], memory: m, now: 1_000_000 + i * 5_000 });
@@ -179,21 +221,28 @@ describe('planPass: which sessions get a tab, which tabs go (DL #2, #3)', () => 
     expect(later.open).toEqual([s0]);
   });
 
-  it('shown in its tab, then no longer: detached there — closed, and not opened again while the session is the same', () => {
+  // m3, 2026-12-01: three tabs the watcher opened were in cmux, and its memory was empty — the list asked right after
+  // `workspace create` did not have them yet (DL #6).
+  it('a tab cmux did not list yet: kept by its ref, its id taken from a later list', () => {
     const s0 = session();
-    const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(s0) };
-    const ws = new Set(['W-1']);
-    const shown = pass({
-      sessions: [{ ...s0, openAt: ['m3'] }],
-      workspaces: ws,
-      memory: { ...emptyMemory(), tabs: [tab] },
-    });
-    expect(shown.memory.tabs).toEqual([{ ...tab, seen: true, passes: 0 }]);
-    const left = pass({ sessions: [s0], workspaces: ws, memory: shown.memory });
-    expect(left.detached).toEqual([expect.objectContaining({ id: 'W-1' })]);
-    expect(left.close).toEqual(left.detached);
-    expect(left.memory.closed).toEqual([keyOf(s0)]);
-    expect(pass({ sessions: [s0], memory: { ...left.memory, unshown: { [keyOf(s0)]: 5 } } }).open).toEqual([]);
+    const pending = { ref: 'workspace:9', key: keyOf(s0) };
+    const p1 = pass({ sessions: [s0], workspaces: [], memory: { ...emptyMemory(), tabs: [pending] } });
+    expect(p1.open).toEqual([]);
+    expect(p1.memory.tabs).toEqual([{ ...pending, passes: 1 }]);
+    const p2 = pass({ sessions: [{ ...s0, openAt: ['m3'] }], workspaces: ws('W-1'), memory: p1.memory });
+    expect(p2.memory.tabs).toEqual([{ id: 'W-1', ref: 'workspace:9', key: keyOf(s0), seen: true, passes: 0 }]);
+    // Then the session ends: the tab it knows by id closes.
+    expect(pass({ sessions: [], workspaces: ws('W-1'), memory: p2.memory }).close).toEqual([p2.memory.tabs[0]]);
+  });
+
+  it('its terminal went over to another session: the tab is left as it is and forgotten; the session gets a new one', () => {
+    const s0 = session();
+    const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(s0), seen: true };
+    const left = pass({ sessions: [s0], workspaces: ws('W-1'), memory: { ...emptyMemory(), tabs: [tab] } });
+    expect(left.left).toEqual([tab]);
+    expect(left.close).toEqual([]);
+    expect(left.memory.tabs).toEqual([]);
+    expect(pass({ sessions: [s0], workspaces: ws('W-1'), memory: left.memory }).open).toEqual([s0]);
   });
 });
 
@@ -257,10 +306,15 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     warmMs: 0,
     passes: 3,
   };
-  /** A cmux with the watcher's tab, the group made on its first ask, and the tabs it opens; what was asked of it. */
-  const fakeCmux = () => {
+  /**
+   * A cmux with the watcher's tab, the group made on its first ask, and the tabs it opens; what was asked of it.
+   * `lag` — lists asked after a create before the new tab is in them.
+   */
+  const fakeCmux = (lag = 0) => {
     const calls: string[][] = [];
     const tabs: ReturnType<typeof workspace>[] = [workspace('OWN', 'workspace:50', 'watch')];
+    const listedFrom = new Map<string, number>();
+    let lists = 0;
     let group: { ref: string; name: string; members: string[] } | null = null;
     let next = 60;
     const cmux = (args: string[]) => {
@@ -272,10 +326,14 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
         group = { ref: 'workspace_group:5', name: 'tmux', members: ['workspace:50'] };
         return { status: 0, out: 'OK workspace_group:5\n' };
       }
-      if (a === 'workspace' && b === 'list') return { status: 0, out: workspaceList(...tabs) };
+      if (a === 'workspace' && b === 'list') {
+        lists++;
+        return { status: 0, out: workspaceList(...tabs.filter((t) => (listedFrom.get(t.id) ?? 0) <= lists)) };
+      }
       if (a === 'workspace' && b === 'create') {
         const ref = `workspace:${next++}`;
         tabs.push(workspace(`ID-${ref}`, ref, 'zsh'));
+        listedFrom.set(`ID-${ref}`, lists + 1 + lag);
         return { status: 0, out: `OK ${ref}\n` };
       }
       return { status: 0, out: '' };
@@ -300,7 +358,11 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     const said: string[] = [];
     const lft = session({ machine: 'lft', session: 'proj@lft', openAt: ['lft'] });
     const shown = session({ session: 'shown@m3', openAt: ['m3'] });
-    const code = watch(config, deps({ cmux, local: () => [shown], remote: () => [lft], log: (l) => said.push(l) }));
+    // lft is read on passes 0 and 3: its session gets the tab on the second read.
+    const code = watch(
+      { ...config, passes: 4 },
+      deps({ cmux, local: () => [shown], remote: () => [lft], log: (l) => said.push(l) }),
+    );
     expect(code).toBe(0);
     expect(calls).toContainEqual(['workspace-group', 'create', '--name', 'tmux', '--from', 'workspace:50']);
     const creates = calls.filter((c) => c[0] === 'workspace' && c[1] === 'create');
@@ -323,6 +385,42 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     };
     expect(state.pid).toBe(4242);
     expect(state.memory.tabs).toEqual([expect.objectContaining({ id: 'ID-workspace:60', key: keyOf(lft) })]);
+  });
+
+  // m3, 2026-12-01: the watcher's memory was empty while three of its tabs were open — the list asked right after
+  // `workspace create` did not have them yet; and three sessions of lft stood in `closed` for good (DL #5, #6).
+  it('a tab cmux lists a pass later is remembered by its ref; a memory with «closed» from before 0.77 hides nothing', () => {
+    const lft = session({ machine: 'lft', session: 'proj@lft' });
+    fs.writeFileSync(
+      path.join(dir, 'watch.json'),
+      JSON.stringify({
+        pid: 99,
+        started: 1,
+        workspace: 'workspace:50',
+        memory: { tabs: [], closed: [keyOf(lft)], unshown: { [keyOf(lft)]: 1 } },
+      }),
+    );
+    const { cmux, calls } = fakeCmux(1);
+    let shown = false;
+    const remote = () => [{ ...lft, openAt: shown ? ['m3'] : [] }];
+    const log: string[] = [];
+    const code = watch({ ...config, remoteEvery: 1, passes: 1 }, deps({ cmux, remote, log: (l) => log.push(l) }));
+    expect(code).toBe(0);
+    expect(calls.filter((c) => c[0] === 'workspace' && c[1] === 'create')).toHaveLength(1);
+    const read = () =>
+      JSON.parse(fs.readFileSync(path.join(dir, 'watch.json'), 'utf8')) as {
+        memory: { tabs: { id?: string; ref: string }[]; closed?: unknown };
+      };
+    expect(read().memory.closed).toBeUndefined();
+    expect(read().memory.tabs).toEqual([{ ref: 'workspace:60', key: keyOf(lft) }]);
+    // The next run, the tab attached: its id from the list, and no second tab.
+    shown = true;
+    expect(watch({ ...config, remoteEvery: 1, passes: 2 }, deps({ cmux, remote, pid: 4243 }))).toBe(0);
+    expect(calls.filter((c) => c[0] === 'workspace' && c[1] === 'create')).toHaveLength(1);
+    expect(read().memory.tabs).toEqual([
+      { id: 'ID-workspace:60', ref: 'workspace:60', key: keyOf(lft), seen: true, passes: 0 },
+    ]);
+    expect(log.some((l) => l.includes('cmux did not open'))).toBe(false);
   });
 
   it('a second watcher while the first runs: says where, and asks cmux nothing', () => {
@@ -365,5 +463,19 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     const said: string[] = [];
     expect(watch(config, deps({ cmux: () => ({ status: 1, out: 'Error' }), log: (l) => said.push(l) }))).toBe(4);
     expect(said[0]).toContain('cmux did not say which tab this is');
+  });
+});
+
+// `vdx ai --hq` on m3, 2026-12-01: 7 s between its new-session and its attach, and the watcher gave the session a tab of
+// its own meanwhile — a second one beside the HQ tab (DL #6).
+describe('attachingSeat: a start under way marks its session as shown at its seat', () => {
+  it('the seat while the mark is fresh; none when it is old, from the future, or not a machine', () => {
+    const now = 1_800_000_000_000;
+    expect(attachingSeat(`m3 ${now - 7_000}`, now)).toBe('m3');
+    expect(attachingSeat(`lft ${now - 179_000}`, now)).toBe('lft');
+    expect(attachingSeat(`m3 ${now - 181_000}`, now)).toBeNull();
+    expect(attachingSeat(`m3 ${now + 5_000}`, now)).toBeNull();
+    expect(attachingSeat('', now)).toBeNull();
+    expect(attachingSeat(`ssh:10.0.0.2 ${now}`, now)).toBeNull();
   });
 });

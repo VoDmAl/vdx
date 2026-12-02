@@ -1299,6 +1299,27 @@ function markSessionStays(session: string, opts: AiOptions, deps: AiDeps): void 
 }
 
 /**
+ * A start of the person's from a terminal is attached only once its agent is up — up to 30 s of prompts and 90 s
+ * of the agent's start (`settle`). Meanwhile the session has no terminal, and the watcher of cmux tabs gave it a
+ * tab of its own, beside the one the start then attached (`ObsidianVault@m3-hq`, 2026-12-01; crystal
+ * cmux-sidebar-all-tmux-sessions DL #6). So the start marks it — `<seat> <ms>` — and `--sessions` takes the
+ * session as shown at that seat for ATTACHING_MS; `finish` takes the mark off once the attach is over.
+ */
+const ATTACHING_OPTION = '@vdx_attaching';
+const ATTACHING_MS = 180_000;
+
+function markAttaching(session: string, opts: AiOptions, deps: AiDeps, seat: string): void {
+  if (deps.interactive && !opts.detach)
+    deps.tmux.tryRun(['set-option', '-t', `=${session}:`, ATTACHING_OPTION, `${seat} ${Date.now()}`]);
+}
+
+/** The seat a start under way marked its session with (`markAttaching`), while the mark holds; else none. */
+export function attachingSeat(mark: string, now: number): string | null {
+  const [seat, at] = mark.trim().split(' ');
+  return seat && isMachineLabel(seat) && now - Number(at) >= 0 && now - Number(at) < ATTACHING_MS ? seat : null;
+}
+
+/**
  * The intercom session stays: the tmux option, and the records of its panes — the option goes with
  * a fallen server, and a restore brings the session back by its record (intercom-session-mode DL #12).
  */
@@ -2067,6 +2088,7 @@ function finish(
       return status;
     } finally {
       if (status === EXIT_OK) forget();
+      deps.tmux.tryRun(['set-option', '-u', '-t', `=${session}:`, ATTACHING_OPTION]);
     }
   }
   deps.log(`attach: ${deps.tmux.attachHint(session)}`);
@@ -5389,22 +5411,33 @@ function sessionFactsHere(deps: AiDeps, host: string): SessionFact[] {
  */
 function watchedSessionsHere(deps: AiDeps, host: string): WatchedSession[] {
   if (!deps.tmux.available()) return [];
-  const out = deps.tmux.tryRun(['list-sessions', '-F', '#{session_name}\t#{session_created}\t#{session_path}']) ?? '';
+  const out =
+    deps.tmux.tryRun([
+      'list-sessions',
+      '-F',
+      `#{session_name}\t#{session_created}\t#{${ATTACHING_OPTION}}\t#{session_path}`,
+    ]) ?? '';
   const procs = deps.processes();
   const clients = deps.tmux.clients();
   const owners = new Map((deps.addresses ?? ownAddresses)().map((ip) => [ip, host] as const));
+  const now = Date.now();
   return nameSeats(
     out
       .split('\n')
       .map((l) => l.split('\t'))
       .filter(([name]) => name)
-      .map(([name, created, dir]) => ({
-        machine: host,
-        session: name!,
-        created: Number(created) || 0,
-        path: dir || null,
-        openAt: clients.filter((c) => c.session === name).map((c) => clientSeat(c.pid, procs, host)),
-      })),
+      .map(([name, created, mark, ...dir]) => {
+        const seats = clients.filter((c) => c.session === name).map((c) => clientSeat(c.pid, procs, host));
+        // A start under way that will attach at a seat: shown there already (DL #6) — once, not beside its attach.
+        const coming = attachingSeat(mark ?? '', now);
+        return {
+          machine: host,
+          session: name!,
+          created: Number(created) || 0,
+          path: dir.join('\t') || null,
+          openAt: coming && !seats.includes(coming) ? [...seats, coming] : seats,
+        };
+      }),
     owners,
   );
 }
@@ -6428,6 +6461,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     log(`↻ ${current.pane.session} ${current.pane.paneId}: restarting — ${line}`);
     setPaneTopic(tmux, current.pane.paneId, topic?.text ?? null);
     markSessionStays(current.pane.session, opts, deps);
+    markAttaching(current.pane.session, opts, deps, plan.seat);
     topicSaid();
     tmux.respawn(current.pane.paneId, projectRoot, tmuxShellCommand(line, deps.shell, !plan.intercom));
     return finish(
@@ -6486,6 +6520,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   if (paneId && (topic?.text || reuse)) setPaneTopic(tmux, paneId, topic?.text ?? null);
   if (paneId) setPaneBy(tmux, paneId, by);
   markSessionStays(session, opts, deps);
+  markAttaching(session, opts, deps, plan.seat);
   log(`▶ ${session}${reuse && !other ? ' (new window)' : ''}: ${line}`);
   topicSaid();
   return finish(settleResumed(plan, paneId, deps), session, paneId, opts, deps, plan.focused || plan.hq, plan.seat);

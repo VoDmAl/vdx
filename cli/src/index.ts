@@ -307,9 +307,12 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 gets a tab, without focus, in the cmux group tmux — this tab is its
                 head — attached with a plain tmux attach (through ssh -t for another
                 machine), so tmux's title reaches the sidebar; a session that ended
-                has its tab closed; a tab you close is not opened again while its
-                session is the same one. Waits 30 s after it starts, while cmux
-                brings its own tabs back. One per machine: a second one says where
+                has its tab closed. A mirror (0.77): a tab gone while its session
+                runs, or one whose session another terminal here shows too, is put
+                right — move a tab to any group instead of closing it; a session a
+                vdx ai start is about to attach counts as shown. Waits 30 s after
+                it starts, while cmux brings its own tabs back. One per machine: a
+                second one says where
                 the first runs. --detach: for a line in ~/.zshrc — the watcher's tab
                 (VDX_WATCH=1) once, nothing while one runs. Ctrl-C ends the watch
   --sessions    for the watcher of another machine, over ssh: every tmux session
