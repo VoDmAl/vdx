@@ -2507,6 +2507,41 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
     expect(logs.join('\n')).toContain('▶ proj@testhost (new window)');
   }, 30_000);
 
+  // `echelon@m3`, 2026-12-02: `vdx ai` typed in the shell a pane kept after its agent quit took the terminal to the new
+  // session; the old one stayed with that shell alone, and the watcher of cmux tabs gave it a tab (crystal
+  // cmux-sidebar-all-tmux-sessions DL #7).
+  it('typed in the shell its agent left: that session closes; one with its agent alive, or not vdx’s, stays', () => {
+    writeProfile(['--base']);
+    killServer(tmux);
+    const person = Object.create(tmux) as typeof tmux;
+    person.attach = () => 0;
+    const has = (s: string) => tmux.tryRun(['has-session', '-t', `=${s}`]) !== null;
+    const from = (session: string, cmd: string): NodeJS.ProcessEnv => {
+      tmux.run(['new-session', '-d', '-s', session, '-c', root, cmd]);
+      const pane = tmux.run(['list-panes', '-t', `=${session}`, '-F', '#{pane_id}']).trim();
+      return { ...deps().env, TMUX: `/tmp/x,${currentServer(tmux)!.pid},0`, TMUX_PANE: pane };
+    };
+    const start = (env: NodeJS.ProcessEnv) =>
+      runAi({ ...opts, path: root }, { ...deps(), interactive: true, tmux: person, env });
+
+    // Its agent is alive (a `! vdx ai` typed in it), and a shell vdx did not start: both stay.
+    const alive = from('alive@testhost', tmuxShellCommand('sleep 60', '/bin/sh'));
+    const plain = from('plain@testhost', '/bin/sh');
+    sleepSync(500);
+    expect(start(alive)).toBe(EXIT_OK);
+    expect(start(plain)).toBe(EXIT_OK);
+    expect([has('alive@testhost'), has('plain@testhost')]).toEqual([true, true]);
+
+    // Its agent quit: the pane is the login shell vdx leaves — that session goes once the terminal is moved.
+    const left = from('left@testhost', tmuxShellCommand('true', '/bin/sh'));
+    sleepSync(500);
+    logs = [];
+    expect(start(left)).toBe(EXIT_OK);
+    expect(logs.join('\n')).toContain('left@testhost holds only the shell its agent left');
+    expect(has('left@testhost')).toBe(false);
+    expect(has('proj@testhost')).toBe(true);
+  }, 60_000);
+
   it('--restart --new replaces the agent in the same pane with a new conversation', () => {
     writeProfile(['--base', '--extra']);
     const paneBefore = tmux.panes().map((p) => p.paneId);

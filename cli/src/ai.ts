@@ -741,6 +741,9 @@ export function commandLine(command: string, args: string[]): string {
   return [command, ...args].map(shellQuote).join(' ');
 }
 
+/** What the shell a pane keeps after its agent says first — and the mark of such a pane in its start command. */
+const AGENT_QUIT_LINE = '[vdx] the agent quit';
+
 /**
  * The pane runs the agent inside the user's login shell, so the agent sees what
  * `.zshrc` sets up exactly as when it is typed by hand; the tmux server's own
@@ -757,7 +760,7 @@ export function commandLine(command: string, args: string[]): string {
 export function tmuxShellCommand(line: string, shell: string | null, keepShell = true): string {
   if (!shell) return line;
   const sh = shellQuote(shell);
-  const said = `printf '\\n[vdx] the agent quit: this pane is tmux session %s; detach: Ctrl-B d\\n' "$(tmux display-message -p '#S')"`;
+  const said = `printf '\\n${AGENT_QUIT_LINE}: this pane is tmux session %s; detach: Ctrl-B d\\n' "$(tmux display-message -p '#S')"`;
   return `exec env DISABLE_AUTO_UPDATE=true ${sh} -lic ${shellQuote(keepShell ? `${line}; ${said}; exec ${sh} -l` : line)}`;
 }
 
@@ -2027,6 +2030,38 @@ function noteTab(
 }
 
 /**
+ * `vdx ai` typed in the shell a pane keeps after its agent quit takes this terminal to another session
+ * (`switch-client`), and the session it leaves holds that shell alone: the watcher of cmux tabs gives it a tab of
+ * its own, with nothing in it (`echelon@m3`, 2026-12-02; `t23b-content@m3` 12-01; crystal
+ * cmux-sidebar-all-tmux-sessions DL #7). That session: one window, one pane, started by vdx, its agent gone — the
+ * pane's process is the plain login shell (`sh -l`), not `sh -lic '<agent>; …'`, so a `! vdx ai` typed in a live
+ * agent leaves its session alone. Null — the pane is not such a one, or it is in `target`.
+ */
+function quitShellSession(deps: AiDeps, target: string): string | null {
+  const pane = deps.env['TMUX_PANE'];
+  if (!pane) return null;
+  const out = deps.tmux.tryRun([
+    'display-message',
+    '-p',
+    '-t',
+    pane,
+    '#{session_name}\t#{session_windows}\t#{window_panes}\t#{pane_pid}\t#{pane_start_command}',
+  ]);
+  const [name, windows, panes, pid, start] = (out ?? '').trim().split('\t');
+  if (!name || name === target || windows !== '1' || panes !== '1' || !start?.includes(AGENT_QUIT_LINE)) return null;
+  const top = deps.processes().find((p) => p.pid === Number(pid));
+  return top && !/\s-[a-z]*c(\s|$)/.test(top.args) ? name : null;
+}
+
+/** The session `quitShellSession` named, once no terminal of this seat shows it after the switch: closed. */
+function closeLeftBehind(deps: AiDeps, left: string, seat: string): void {
+  const procs = deps.processes();
+  const host = hostLabel(deps.env);
+  if (deps.tmux.clients().some((c) => c.session === left && clientSeat(c.pid, procs, host) === seat)) return;
+  deps.tmux.tryRun(['kill-session', '-t', `=${left}`]);
+}
+
+/**
  * Attach to the session, or name how. Attached in cmux to a session with a topic — a focused one,
  * an HQ one — the workspace shows it while vdx holds the attach (focused-topic DL #6); under `vdx ai@<host>` the session gets
  * the mark the vdx there watches it by.
@@ -2045,6 +2080,8 @@ function finish(
     if (!ok) deps.log('attaching so you can see the pane');
     deps.tmux.focus(paneId);
     const insideTmux = Boolean(deps.env['TMUX']);
+    const left = insideTmux ? quitShellSession(deps, session) : null;
+    if (left) deps.log(`${left} holds only the shell its agent left: it closes once this terminal is in ${session}`);
     const token = deps.env[CMUX_TOKEN_ENV_VAR];
     if (token && /^[0-9a-f]+$/.test(token)) {
       // The tab's mark goes on any session; the topic's only where there is one — its watcher would poll for good.
@@ -2089,6 +2126,7 @@ function finish(
     } finally {
       if (status === EXIT_OK) forget();
       deps.tmux.tryRun(['set-option', '-u', '-t', `=${session}:`, ATTACHING_OPTION]);
+      if (left && status === EXIT_OK) closeLeftBehind(deps, left, seat);
     }
   }
   deps.log(`attach: ${deps.tmux.attachHint(session)}`);
