@@ -96,10 +96,13 @@ Canonical owner-baseline живёт в отдельном репо:
   обязательны для всех, админов тоже; PR не нужен. Прямой `git push` в `main`
   GitHub отклоняет — push только `vdx push`: коммит уходит в `vdx-gate/main`, CI
   около 1,5 мин, потом тот же коммит в `main` (кристалл `hosting-extension`).
-- Строка коммита для владельца кончается на
-  `&& vdx push '/Users/vdm/AI Projects/vdx'`, не на `git push`. Хук `pre-push`
-  под `vdx push` проверки не гоняет — их делает CI; красная проверка оставляет
-  `main` как был и называет проверку со ссылкой.
+- Коммит и push агент делает сам: коммит — `git-guard-prepare` (ключ
+  `git-guard.assistant` в `.claude/vdm-plugins.json`, commit с 2026-11-22, push
+  с 2026-12-02 — слово владельца «публикация это отдельная история»), push —
+  `vdx push '/Users/vdm/AI Projects/vdx'` (долгий — в фоне), не `git push`.
+  Строкой владельцу — только коммит, что меняет `.claude/vdm-plugins.json`.
+  Хук `pre-push` под `vdx push` проверки не гоняет — их делает CI; красная
+  проверка оставляет `main` как был и называет проверку со ссылкой.
 
 ## Выпуск CLI
 
