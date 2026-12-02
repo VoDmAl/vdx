@@ -5075,28 +5075,71 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
     ]);
   }, 30_000);
 
-  it('--hq --conversation: back to it when none runs; a running one in another conversation stays, and it is said', () => {
-    writeConversation(
-      cc(),
-      root,
-      ID.b,
-      [hookLine(`${machineLine('testhost')}; …\n${HQ_LINE_PREFIX} (\`vdx ai --hq\`): …`), userLine('/first')],
-      1,
-    );
+  // The owner, 2026-12-02 (global-auth-gap on lft): the sheet's `--hq --conversation <id>` of a past HQ conversation
+  // took him into the HQ session running in another one — «тут conversation id указан».
+  it('--hq --conversation: back to it when none runs; with one in another, the named one goes on next to it', () => {
+    const hqStart = hookLine(`${machineLine('testhost')}; …\n${HQ_LINE_PREFIX} (\`vdx ai --hq\`): …`);
+    writeConversation(cc(), root, ID.b, [hqStart, userLine('/first')], 1);
+    writeConversation(cc(), root, ID.c, [hqStart, userLine('the sheet again')], 60);
     expect(runAi({ ...opts, path: root, hq: true, conversation: ID.b }, deps())).toBe(EXIT_OK);
     const back = findAgentPanes(tmux.panes(), listProcesses(), root, 'claude');
     expect(back.map((a) => [a.pane.session, a.proc.args])).toEqual([
       ['proj@testhost-hq', `/bin/sh ${claude()} --base --resume ${ID.b}`],
     ]);
+    const hq = back[0]!;
     fs.mkdirSync(path.join(cc(), 'sessions'), { recursive: true });
     fs.writeFileSync(
-      path.join(cc(), 'sessions', `${back[0]!.proc.pid}.json`),
-      JSON.stringify({ pid: back[0]!.proc.pid, sessionId: ID.b, status: 'idle', statusUpdatedAt: Date.now() }),
+      path.join(cc(), 'sessions', `${hq.proc.pid}.json`),
+      JSON.stringify({ pid: hq.proc.pid, sessionId: ID.b, status: 'idle', statusUpdatedAt: Date.now() }),
     );
     logs = [];
     expect(runAi({ ...opts, path: root, hq: true, conversation: ID.c }, deps())).toBe(EXIT_OK);
-    expect(text()).toContain(`to switch it: vdx ai --hq --restart ${root} --conversation ${ID.c}`);
-    expect(findAgentPanes(tmux.panes(), listProcesses(), root, 'claude')).toHaveLength(1);
+    expect(text()).toContain(
+      `note: proj@testhost-hq is the project's HQ session, in conversation ${ID.b.slice(0, 8)} — ${ID.c.slice(0, 8)} goes on ` +
+        `next to it, not as the HQ session; the HQ session in it instead: vdx ai --hq --restart ${root} --conversation ${ID.c}`,
+    );
+    const now = findAgentPanes(tmux.panes(), listProcesses(), root, 'claude');
+    expect(now.map((a) => [a.pane.session, a.proc.args]).sort()).toEqual([
+      ['proj@testhost', `/bin/sh ${claude()} --base --resume ${ID.c}`],
+      ['proj@testhost-hq', `/bin/sh ${claude()} --base --resume ${ID.b}`],
+    ]);
+    // The HQ session is the one it was; the other carries no HQ mark.
+    expect(now.find((a) => a.pane.session === 'proj@testhost-hq')!.proc.pid).toBe(hq.proc.pid);
+    const plain = now.find((a) => a.pane.session === 'proj@testhost')!;
+    expect(fs.existsSync(path.join(base, `hq-${plain.proc.pid}`))).toBe(false);
+
+    // Named without --hq, the conversation the HQ session is in: that agent, not a second one in it.
+    logs = [];
+    expect(runAi({ ...opts, path: root, conversation: ID.b }, deps())).toBe(EXIT_OK);
+    expect(text()).toContain(
+      `→ proj@testhost-hq is the project's HQ session, in ${ID.b.slice(0, 8)} — attaching to it`,
+    );
+    expect(text()).toContain('✓ proj@testhost-hq: already running with the profile, the HQ session');
+    expect(findAgentPanes(tmux.panes(), listProcesses(), root, 'claude')).toHaveLength(2);
+  }, 30_000);
+
+  it('a past HQ conversation on the list, the HQ session running: Enter goes on with it next to it; its own is no row', () => {
+    hqIn(ID.a);
+    const hqStart = hookLine(`${machineLine('testhost')}; …\n${HQ_LINE_PREFIX} (\`vdx ai --hq\`): …`);
+    // The newest of the conversations here (earlier tests of this block leave theirs): the first row of `a`.
+    writeConversation(cc(), root, ID.c, [hqStart, userLine('the sheet again')], 0);
+    logs = [];
+    expect(runAi({ ...opts, path: root, list: true, json: true }, deps())).toBe(EXIT_OK);
+    const listed = JSON.parse(logs.find((l) => l.startsWith('{'))!) as {
+      conversations: { id: string; command: string }[];
+    };
+    expect(listed.conversations.map((c) => c.id)).not.toContain(ID.a);
+    expect(listed.conversations.find((c) => c.id === ID.c)!.command).toBe(`vdx ai ${root} --hq --conversation ${ID.c}`);
+
+    logs = [];
+    answers = ['a', '2'];
+    expect(runAi({ ...opts, path: root }, deps())).toBe(EXIT_OK);
+    expect(text()).toContain(`${ID.c.slice(0, 8)} goes on next to it, not as the HQ session`);
+    const now = findAgentPanes(tmux.panes(), listProcesses(), root, 'claude');
+    expect(now.map((a) => [a.pane.session, a.proc.args]).sort()).toEqual([
+      ['proj@testhost', `/bin/sh ${claude()} --base --resume ${ID.c}`],
+      ['proj@testhost-hq', `/bin/sh ${claude()} /first --base`],
+    ]);
   }, 30_000);
 
   it('--focused <topic> --conversation: the session gets the topic, the agent no new turn', () => {

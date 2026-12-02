@@ -3307,7 +3307,8 @@ function boardStart(
   // The HQ session is a choice of its own where no terminal at this seat shows it: the plain cases
   // below are plain only without one.
   const hqToPick = agents.filter((a) => a.hq && !openAtSeat(a, plan.seat));
-  const busy = new Set(working.map((a) => a.conversation));
+  // The HQ session's too: its conversation is its row, not one more to continue (2026-12-02, global-auth-gap on lft).
+  const busy = new Set(agents.filter((a) => !a.mail).map((a) => a.conversation));
   // A conversation running there is written right now: its copy here is a few seconds behind, and
   // it is an agent's row, not one to continue.
   for (const id of busy) if (id) behind.delete(id);
@@ -3338,18 +3339,18 @@ function boardStart(
     if (pick.kind === 'conversation') {
       const m = pick.on ?? pick.machine;
       const c = pick.conversation;
-      const mode = modeOfConversation(c);
-      // One HQ session per project and machine: the one running there is where its work goes on.
-      const hqThere = c.hq && agents.find((a) => a.hq && sameMachine(a.machine, m ?? plan.host));
+      // One HQ session per project and machine: a past HQ conversation goes on next to the one running there, as the
+      // person's — the row picked is the conversation, and the HQ session is not stopped for it (the owner, 2026-12-02).
+      // The conversation it is in is that agent's.
+      const hqThere = c.hq ? agents.find((a) => a.hq && sameMachine(a.machine, m ?? plan.host)) : undefined;
+      if (hqThere && hqThere.conversation === c.id) return outcomeOf({ kind: 'agent', agent: hqThere }, why);
+      const mode = hqThere ? {} : modeOfConversation(c);
       if (hqThere)
-        return {
-          kind: 'abort',
-          lines: [
-            ...why,
-            `the HQ session runs on ${hqThere.machine}: ${reachOf({ kind: 'agent', agent: hqThere }) ?? 'vdx ai --hq'} attaches to it; ` +
-              `to go on with ${c.id.slice(0, 8)} in it instead — vdx ai${sameMachine(hqThere.machine, plan.seat) ? '' : `@${hqThere.machine}`} ${k.root} --hq --restart --conversation ${c.id}`,
-          ],
-        };
+        why = [
+          ...why,
+          `the HQ session runs on ${hqThere.machine} in another conversation — ${c.id.slice(0, 8)} goes on next to it, ` +
+            `not as the HQ session; the HQ session in it instead: vdx ai${sameMachine(hqThere.machine, plan.seat) ? '' : `@${hqThere.machine}`} ${k.root} --hq --restart --conversation ${c.id}`,
+        ];
       // Here by the person's choice, though its machine is another: the copy here is the newest (П. 5).
       if (pick.on && sameMachine(pick.on, plan.host))
         return {
@@ -5639,6 +5640,8 @@ function handsHq(
 
 export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.pid, hqFrom: string[] = []): number {
   const { log, tmux } = given;
+  // What this start was given: a start that goes on as another one (below) takes it, not what is left of it here.
+  const givenEnv = { ...given.env };
   if (opts.yes && opts.noInput) {
     log('vdx ai: --yes answers every question, --no-input puts none — pick one');
     return EXIT_USAGE;
@@ -5825,6 +5828,28 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     }
   }
   const unreadable = opts.conversation && !inConversation ? running.find((a) => conversationOf(a) === null) : undefined;
+  // The conversation named is where the start goes (the owner, 2026-12-02: «тут conversation id указан»): with --hq
+  // and the HQ session here in another one, it goes on next to it, as the person's. One HQ session per project and
+  // machine, and the running one is not stopped for it — that is --restart.
+  if (plan.hq && opts.conversation && !opts.restart && !opts.list && !inConversation && !unreadable && running.length) {
+    const hq = running[0]!;
+    const its = conversationOf(hq);
+    log(
+      `note: ${hq.pane.session} is the project's HQ session${its ? `, in conversation ${its.slice(0, 8)}` : ''} — ` +
+        `${opts.conversation.slice(0, 8)} goes on next to it, not as the HQ session; ` +
+        `the HQ session in it instead: ${vdxAiHere} --hq --restart ${shellQuote(projectRoot)} --conversation ${opts.conversation}`,
+    );
+    return runAi({ ...opts, hq: false }, { ...given, env: givenEnv }, selfPid, hqFrom);
+  }
+  // Named without --hq, and the HQ session here is in it: that agent, as it is — not a second one in its conversation.
+  const hqInIt =
+    opts.conversation && !plan.hq && !plan.focused && !plan.intercom && !opts.restart && !opts.list
+      ? aside.find((a) => hqAgent(a.proc.pid) && conversationOf(a) === opts.conversation)
+      : undefined;
+  if (hqInIt) {
+    log(`→ ${hqInIt.pane.session} is the project's HQ session, in ${opts.conversation!.slice(0, 8)} — attaching to it`);
+    return runAi({ ...opts, hq: true }, { ...given, env: givenEnv }, selfPid, hqFrom);
+  }
   // One intercom or HQ session per project and machine: a running one is the one, never a second next to it.
   let alongside =
     !plan.intercom &&
@@ -6319,12 +6344,6 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       log(
         `note: ${current.pane.session} runs ${plan.command} in a conversation vdx cannot read — attaching to it; ` +
           `to switch it: vdx ai --restart ${shellQuote(projectRoot)} --conversation ${opts.conversation}`,
-      );
-    }
-    if (plan.hq && opts.conversation && current !== inConversation && current !== unreadable) {
-      log(
-        `note: ${current.pane.session} is the project's HQ session, in another conversation, and there is one per project ` +
-          `and machine — attaching to it; to switch it: vdx ai --hq --restart ${shellQuote(projectRoot)} --conversation ${opts.conversation}`,
       );
     }
     const unfocused = plan.focused && !runningFocused;

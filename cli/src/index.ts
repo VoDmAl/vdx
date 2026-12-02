@@ -180,7 +180,9 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 attaches to it as it is (0.52); Enter, a start without a terminal,
                 --new and --focused leave it alone. --restore brings it back. --restart
                 keeps its conversation, with --new it gets a new one;
-                --conversation <id> brings it back to that one. Not with
+                --conversation <id> brings it back to that one; while it runs
+                here in another, that one goes on next to it as a plain
+                session, and the HQ session stays as it is (0.78). Not with
                 --focused or --intercom; --close is not for it. In a hand — a
                 project whose HQ is another one, as echelon hq says (found
                 through the intercom directory's access layer, 0.66) — it asks

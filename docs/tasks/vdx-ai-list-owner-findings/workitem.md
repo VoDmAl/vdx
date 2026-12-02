@@ -216,7 +216,8 @@ start's flag») — читать до этого. Тема — опция пан
 - [x] П. 4 — путь к прошлому HQ-разговору без grep: 👑-строки в «all conversations», Enter продолжает как
       `--hq --conversation <id>` (решение владельца — DL #5) — 2026-11-27: `everyOne` берёт и HQ-разговоры, строка с
       👑 (`board.ts`), команда под ней с `--hq`; HQ-сессия идёт на той машине — отказ с командой подключения и
-      `--hq --restart --conversation <id>`
+      `--hq --restart --conversation <id>` (*с 2026-12-02 — разговор рядом с ней обычной сессией: hq-session-mode
+      DL #12*)
 - [x] П. 5 — клавиша в списке «продолжить на …» (другая машина профиля) с проверкой `behind`; та же проверка для
       явного `--conversation` — 2026-11-27 (DL #8): `ctrl-o` и `<n>@<машина>`, список машин с копией у каждой
       (`pickMachine`, `goElsewhere`, `copyState` в `boardStart`), сверка явного старта (`conversationElsewhere`),
