@@ -1658,9 +1658,10 @@ the last one»), а в терминале голый `vdx ai` может спе�
 
 - [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
       своих терминалов (lft — `vdx --version` 0.80.0, m3 — по его слову); строка **CLI** в `HANDOFF.md`
-- [ ] DL #34 вживую на выпущенном: `vdx ai '/Users/vdm/AI Projects/mediko' --new --dry-run` на lft без строки «an agent
-      of this project» при `mediko@m3` — when: прогон из процесса с сетью (сервер tmux lft с ~15:45 EST 03.12 без
-      резолвера и поиска пользователя: внутри `id -un` = 501, curl — 000; терминал владельца вне него работает)
+- [x] DL #34 вживую на выпущенном — 2026-12-03, lft после перезагрузки (0.80.0 на обеих): `vdx ai
+      '/Users/vdm/AI Projects/mediko' --new --dry-run` при `mediko@m3` и `--focused "<тема>"` в `mediko-hq` при
+      `mediko-hq@m3-hq` — без строки «an agent of this project». До перезагрузки сервер tmux lft с ~15:45 EST был без
+      резолвера и поиска пользователя (внутри `id -un` = 501, curl — 000; терминал владельца вне него работал)
 
 - [x] DL #33: выпуск CLI 0.79.0 — 2026-12-03: выпуск `01ee87f`, тег `v0.79.0`; m3 и lft — 0.79.0 (`vdx --version`);
       строка **CLI** в `HANDOFF.md`; вживую на выпущенном, lft: `vdx ai '/Users/vdm/AI Projects/mediko-hq' --focused
