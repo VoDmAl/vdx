@@ -1656,12 +1656,11 @@ the last one»), а в терминале голый `vdx ai` может спе�
 
 ## Next actions
 
-- [ ] DL #34: CLI 0.80.0 вышла 2026-12-03 (выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC); станции ещё на 0.79.0 —
-      when: на lft снова работают системный резолвер и поиск пользователя (с ~15:45 EST 03.12 `getaddrinfo ENOTFOUND`,
-      «No user exists for uid 501» после нехватки памяти; `nslookup` при этом отвечает); check: `id -un` = vdm,
-      `ssh m3 vdx --version` — тогда `ssh m3 npm update -g --prefer-online @vodmal/vdx-cli` и то же на lft (по одной),
-      `vdx --version` = 0.80.0 на обеих, строка **CLI** в `HANDOFF.md`, `vdx push` этого коммита; вживую —
-      `vdx ai '/Users/vdm/AI Projects/mediko' --new --dry-run` на lft без строки «an agent of this project» при `mediko@m3`
+- [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
+      своих терминалов (lft — `vdx --version` 0.80.0, m3 — по его слову); строка **CLI** в `HANDOFF.md`
+- [ ] DL #34 вживую на выпущенном: `vdx ai '/Users/vdm/AI Projects/mediko' --new --dry-run` на lft без строки «an agent
+      of this project» при `mediko@m3` — when: прогон из процесса с сетью (сервер tmux lft с ~15:45 EST 03.12 без
+      резолвера и поиска пользователя: внутри `id -un` = 501, curl — 000; терминал владельца вне него работает)
 
 - [x] DL #33: выпуск CLI 0.79.0 — 2026-12-03: выпуск `01ee87f`, тег `v0.79.0`; m3 и lft — 0.79.0 (`vdx --version`);
       строка **CLI** в `HANDOFF.md`; вживую на выпущенном, lft: `vdx ai '/Users/vdm/AI Projects/mediko-hq' --focused
