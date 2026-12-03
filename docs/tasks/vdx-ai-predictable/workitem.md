@@ -1637,6 +1637,12 @@ the last one»), а в терминале голый `vdx ai` может спе�
 
 ## Next actions
 
+- [ ] DL #33: выпуск CLI 0.79.0 (`37e4289` в `main`, CI зелёный; `vdx publish minor --dry-run` — падает только
+      `npm-auth`) — when: владелец запустит `vdx publish minor` в своём терминале; check: `npm view @vodmal/vdx-cli
+      version` = 0.79.0 — тогда станции (`ssh <станция> npm update -g --prefer-online @vodmal/vdx-cli`, по одной),
+      строка **CLI** в `HANDOFF.md`; вживую — `vdx ai '/Users/vdm/AI Projects/mediko-hq' --focused "<тема>" --dry-run`
+      на lft без строки «an agent of this project» при HQ-сессии m3
+
 - [x] DL #32, шаг 1 — места сессии по всем клиентам tmux — 2026-11-20: метка своей машины под `sshd` — не место,
       клиент без метки — `ssh:<адрес>`, имя машины — по `ips` отчёта; вживую из дерева на m3: `echelon@m3` — «open on
       m3 (here), lft» (было «open on m3 (here)»)
