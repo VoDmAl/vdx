@@ -2871,16 +2871,18 @@ function conversationContext(
   // `vdx ai` attaches to an agent in tmux; one in a terminal of its own has no command to reach it.
   const reachAgent = (m: string, l: LiveSession) =>
     !l.tmux ? '' : same(m, plan.seat) ? ` — attach: vdx ai ${rootOn(m)}` : ` — there: vdx ai@${m} ${root}`;
-  // Which of them a new conversation is asked about (vdx-ai-predictable DL #33). Not the HQ or the intercom
-  // session: they run next to the person's own by design, there as here. A focused start is a session of its
-  // own already: only one on work like its topic — by its topic, else its title. And not one the person saw as
-  // a row of the list a new one was picked from: the pick was the yes (vdx-ai DL #29). A vdx there too old for
-  // a report does not say the mode: a plain start still asks about its sessions.
+  // Which of them a new conversation is asked about (vdx-ai-predictable DL #33, #34). Not the HQ or the intercom
+  // session: they run next to the person's own by design, there as here. A new conversation the person asked
+  // for — `--new`, a profile without resume_args — is asked about none: here it starts next to any agent
+  // without a question, and the other machine's sessions are in sight as well. A focused start is a session of
+  // its own already: only one on work like its topic — by its topic, else its title. And not one the person saw
+  // as a row of the list a new one was picked from: the pick was the yes (vdx-ai DL #29). What is left is the
+  // new one vdx picks itself, with nobody to ask; a vdx there too old for a report does not say the mode.
   const asked = elsewhere.flatMap(({ m, l }) => {
     if (shown.some((s) => same(s.machine, m) && s.pid === l.pid)) return [];
     const fact = reach.get(m)?.report?.agents.find((a) => a.pid === l.pid);
     if (fact?.hq || fact?.mail) return [];
-    if (!plan.focused) return [{ m, l, alike: '' }];
+    if (!plan.focused) return plan.resumeArgs.length === 0 ? [] : [{ m, l, alike: '' }];
     const about = fact?.topic ?? fact?.title ?? '';
     const words = sharedTopicWords(topic, about);
     return words.length ? [{ m, l, alike: `, on «${clip(about, 60)}» (alike: ${words.join(', ')})` }] : [];
@@ -3026,8 +3028,9 @@ function conversationElsewhere(
  * project with none yet, none of this machine's idle — while an agent of this
  * project runs on another machine (by the directory it runs in) is started
  * only after a yes: two agents would work in one repository from two machines.
- * The HQ and intercom sessions there do not count, and a focused start is asked
- * only about one on work like its topic (vdx-ai-predictable DL #33).
+ * The HQ and intercom sessions there do not count, `--new` is asked about none,
+ * and a focused start only about one on work like its topic (vdx-ai-predictable
+ * DL #33, #34).
  *
  * Another machine's conversation is continued on that machine, so two
  * machines never write to one conversation; one whose machine is unknown, or

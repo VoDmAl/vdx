@@ -374,8 +374,8 @@ this machine's agent, else its newest conversation, else a new one. A new
 conversation while an agent of the project runs on another machine starts only
 after a yes — unless you picked it from a list that showed that agent: the one
 list, or the list of --focused (focused sessions only). The HQ and intercom
-sessions there do not count, and --focused asks only about one on work like its
-topic, by its topic or title (0.79). --new and --focused
+sessions there do not count, --new asks about none (0.80), and --focused only
+about one on work like its topic, by its topic or title (0.79). --new and --focused
 take an empty session of the project (nothing typed since /clear) when one is
 there and no terminal at your seat shows it; a session with work in it they
 leave running, and so one started in the last two minutes: its first message

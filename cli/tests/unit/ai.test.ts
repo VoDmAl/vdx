@@ -1441,68 +1441,59 @@ describe('vdx ai picks the conversation to continue (Claude Code)', () => {
       expect(runs()).toEqual([]);
     });
 
-    it('--new while an agent of this project runs there: a new conversation here only after a yes', () => {
+    // vdx-ai-predictable DL #34: a new conversation the person asked for is that — here as next to an agent here.
+    it('--new while an agent of this project runs there: started here, nothing asked', () => {
       const proj = path.join(home, 'AI Projects', 'proj'); // m3 keeps it under its own home
       fs.mkdirSync(proj, { recursive: true });
       remoteLive = [agentOnM3(path.join(remoteHome, 'AI Projects', 'proj'))];
-      answers = [''];
-      expect(runAi({ ...opts, path: proj, fresh: true }, deps())).toBe(EXIT_LAUNCH_FAILED);
-      expect(text()).toContain(
-        `an agent of this project is running on m3 now (proj@m3, idle) — there: vdx ai@m3 '${proj}'`,
-      );
-      expect(text()).toContain('nothing started');
-      expect(runs()).toEqual([]);
-      answers = ['y'];
-      expect(runAi({ ...opts, path: proj, fresh: true }, deps())).toBe(EXIT_OK);
-      expect(runs()).toEqual(['--base']);
-    });
-
-    it('started by `vdx ai@lft` from m3: the agent on m3 is where the person is — attach there without ssh', () => {
-      const proj = path.join(home, 'AI Projects', 'proj');
-      fs.mkdirSync(proj, { recursive: true });
-      remoteLive = [agentOnM3(path.join(remoteHome, 'AI Projects', 'proj'))];
+      // A fresh folder is asked about its Claude memory too: only that question.
       const questions: string[] = [];
       answers = [''];
       const d = deps({ ask: (q) => (questions.push(q), answers.shift() ?? null) });
+      expect(runAi({ ...opts, path: proj, fresh: true }, d)).toBe(EXIT_OK);
+      expect(questions.filter((q) => q.includes('anyway'))).toEqual([]);
+      expect(text()).not.toContain('an agent of this project');
+      expect(runs()).toEqual(['--base']);
+      // With nobody to ask, the plan says the same.
+      logs = [];
+      expect(runAi({ ...opts, path: proj, fresh: true, dryRun: true }, deps({ interactive: false }))).toBe(EXIT_OK);
+      expect(text()).not.toContain('an agent of this project');
+      expect(runs()).toEqual(['--base']);
+    });
+
+    it('started by `vdx ai@lft` from m3: the agent on m3 is where the person is — its command has no ssh', () => {
+      const proj = path.join(home, 'AI Projects', 'proj');
+      fs.mkdirSync(proj, { recursive: true });
+      remoteLive = [agentOnM3(path.join(remoteHome, 'AI Projects', 'proj'))];
+      const d = deps({ interactive: false });
       d.env['VDX_AI_FROM'] = 'm3';
-      expect(runAi({ ...opts, path: proj, fresh: true }, d)).toBe(EXIT_LAUNCH_FAILED);
+      expect(runAi({ ...opts, path: proj }, d)).toBe(EXIT_LAUNCH_FAILED);
       expect(text()).toContain(
         `an agent of this project is running on m3, where you are, now (proj@m3, idle) — attach: vdx ai '${path.join(remoteHome, 'AI Projects', 'proj')}'`,
       );
-      expect(questions).toEqual(['Start a new conversation on lft anyway? [y/N]: ']);
+      expect(text()).toContain('a new conversation on lft needs a yes');
     });
 
     it('an agent outside tmux gets no command — `vdx ai` attaches only to one in tmux', () => {
       remoteLive = [{ ...agentOnM3(root), tmux: null }];
-      answers = [''];
-      expect(runAi({ ...opts, path: root, fresh: true }, deps())).toBe(EXIT_LAUNCH_FAILED);
+      expect(runAi({ ...opts, path: root }, deps({ interactive: false }))).toBe(EXIT_LAUNCH_FAILED);
       expect(logs).toContain('an agent of this project is running on m3 now (pid 10984, idle)');
     });
 
-    it('…without a terminal nothing starts, and the line says why', () => {
+    it('a new conversation vdx picks itself, with nobody to ask: nothing starts, and the line says why', () => {
       remoteLive = [agentOnM3(root)];
       answers = ['should not be read'];
-      expect(runAi({ ...opts, path: root, fresh: true }, deps({ interactive: false }))).toBe(EXIT_LAUNCH_FAILED);
+      expect(runAi({ ...opts, path: root }, deps({ interactive: false }))).toBe(EXIT_LAUNCH_FAILED);
       expect(answers).toHaveLength(1);
       expect(text()).toContain(
         'nothing started: an agent of this project runs on m3, and a new conversation here, on lft, needs a yes — at a terminal, or --yes',
       );
     });
 
-    // Questions by a flag, as Linux tools have them (DL #29): --yes answers, --no-input puts none.
-    it('--yes answers the question itself — the person is not asked — and says so', () => {
-      remoteLive = [agentOnM3(root)];
-      answers = ['should not be read'];
-      expect(runAi({ ...opts, path: root, fresh: true, yes: true }, deps())).toBe(EXIT_OK);
-      expect(answers).toHaveLength(1);
-      expect(text()).toContain('Start a new conversation here, on lft, anyway? [y/N]: y (--yes)');
-      expect(runs()).toEqual(['--base']);
-    });
-
-    it('--no-input at a terminal puts no question: nothing starts, and the line names --yes', () => {
+    it('--no-input at a terminal puts no question: as with nobody to ask, and the line names --yes', () => {
       remoteLive = [agentOnM3(root)];
       answers = ['y'];
-      expect(runAi({ ...opts, path: root, fresh: true, noInput: true }, deps())).toBe(EXIT_LAUNCH_FAILED);
+      expect(runAi({ ...opts, path: root, noInput: true }, deps())).toBe(EXIT_LAUNCH_FAILED);
       expect(answers).toEqual(['y']);
       expect(text()).toContain('needs a yes — at a terminal, or --yes');
       expect(runs()).toEqual([]);
@@ -4338,16 +4329,33 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         expect(tmux.hasSession('proj@testhost')).toBe(false);
       });
 
-      it('--new: the HQ session there is not asked about, a plain one is', () => {
-        const hq = { pid: 20001, session: 'proj@m3-hq', id: ID.c, focused: false, hq: true };
+      it('--new: neither the HQ session there nor a plain one is asked about', () => {
         const questions: string[] = [];
-        answers = [''];
-        const both = ask(withM3([hq, { pid: 20003, session: 'proj@m3', id: ID.b, focused: false }]), questions);
-        expect(runAi({ ...opts, path: root, fresh: true, detach: false }, both)).toBe(EXIT_LAUNCH_FAILED);
-        expect(questions).toHaveLength(1);
-        expect(text()).not.toContain('proj@m3-hq');
-        expect(runAi({ ...opts, path: root, fresh: true, detach: false }, ask(withM3([hq]), questions))).toBe(EXIT_OK);
-        expect(questions).toHaveLength(1);
+        const d = ask(
+          withM3([
+            { pid: 20001, session: 'proj@m3-hq', id: ID.c, focused: false, hq: true },
+            { pid: 20003, session: 'proj@m3', id: ID.b, focused: false, title: 'Сезон скидок' },
+          ]),
+          questions,
+        );
+        expect(runAi({ ...opts, path: root, fresh: true, detach: false }, d)).toBe(EXIT_OK);
+        expect(questions).toEqual([]);
+        expect(text()).not.toContain('an agent of this project');
+        expect(tmux.hasSession('proj@testhost')).toBe(true);
+      });
+
+      // Questions by a flag, as Linux tools have them (vdx-ai DL #29): --yes answers.
+      it('--yes answers the question about alike work there itself — the person is not asked — and says so', () => {
+        const questions: string[] = [];
+        const d = ask(
+          withM3([{ pid: 20003, session: 'proj@m3', id: ID.b, focused: false, title: 'Выгрузка счетов' }]),
+          questions,
+        );
+        expect(
+          runAi({ ...opts, path: root, focused: true, topic: 'выгрузка карт', detach: false, yes: true }, d, NO_AGENT),
+        ).toBe(EXIT_OK);
+        expect(questions).toEqual([]);
+        expect(text()).toContain('Start a new conversation here, on testhost, anyway? [y/N]: y (--yes)');
         expect(tmux.hasSession('proj@testhost')).toBe(true);
       });
     });

@@ -29,8 +29,8 @@ from a personal profile, not from a command anyone types:
 - `session.machines` — the machines a project's agent may run on; before a
   start vdx asks the others over ssh what runs there. A new conversation while
   an agent of the project runs on one of them starts only after a yes — not
-  for their HQ or intercom session, and for `--focused "<topic>"` only when one
-  there is on alike work (vdx 0.79+).
+  for their HQ or intercom session (vdx 0.79+), never for `--new` (vdx 0.80+),
+  and for `--focused "<topic>"` only when one there is on alike work (vdx 0.79+).
 
 Format: `docs/specs/environment-format.md` in the vdx repository.
 
