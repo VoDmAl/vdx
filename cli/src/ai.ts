@@ -2811,6 +2811,8 @@ function conversationContext(
   deps: AiDeps,
   wrapSkills: readonly string[] = [],
   shown: readonly Shown[] = [],
+  /** The topic a focused start names. */
+  topic = '',
 ) {
   const host = plan.host;
   const same = sameMachine;
@@ -2869,13 +2871,26 @@ function conversationContext(
   // `vdx ai` attaches to an agent in tmux; one in a terminal of its own has no command to reach it.
   const reachAgent = (m: string, l: LiveSession) =>
     !l.tmux ? '' : same(m, plan.seat) ? ` — attach: vdx ai ${rootOn(m)}` : ` — there: vdx ai@${m} ${root}`;
-  // An agent the person saw as a row of the list a new one was picked from is no news: the pick was
-  // the yes (vdx-ai DL #29). The focused list shows only focused sessions — a plain one is still asked about.
-  const unseen = elsewhere.filter(({ m, l }) => !shown.some((s) => same(s.machine, m) && s.pid === l.pid));
+  // Which of them a new conversation is asked about (vdx-ai-predictable DL #33). Not the HQ or the intercom
+  // session: they run next to the person's own by design, there as here. A focused start is a session of its
+  // own already: only one on work like its topic — by its topic, else its title. And not one the person saw as
+  // a row of the list a new one was picked from: the pick was the yes (vdx-ai DL #29). A vdx there too old for
+  // a report does not say the mode: a plain start still asks about its sessions.
+  const asked = elsewhere.flatMap(({ m, l }) => {
+    if (shown.some((s) => same(s.machine, m) && s.pid === l.pid)) return [];
+    const fact = reach.get(m)?.report?.agents.find((a) => a.pid === l.pid);
+    if (fact?.hq || fact?.mail) return [];
+    if (!plan.focused) return [{ m, l, alike: '' }];
+    const about = fact?.topic ?? fact?.title ?? '';
+    const words = sharedTopicWords(topic, about);
+    return words.length ? [{ m, l, alike: `, on «${clip(about, 60)}» (alike: ${words.join(', ')})` }] : [];
+  });
   const fresh = (lines: string[]): ConversationChoice => {
-    if (unseen.length === 0) return { args: [], lines };
-    const agents = unseen.map(({ m, l }) => `an agent of this project is ${describeLive(on(m), l)}${reachAgent(m, l)}`);
-    return { args: [], elsewhere: [...new Set(unseen.map(({ m }) => m))], lines: [...lines, ...agents] };
+    if (asked.length === 0) return { args: [], lines };
+    const agents = asked.map(
+      ({ m, l, alike }) => `an agent of this project is ${describeLive(on(m), l)}${alike}${reachAgent(m, l)}`,
+    );
+    return { args: [], elsewhere: [...new Set(asked.map(({ m }) => m))], lines: [...lines, ...agents] };
   };
 
   const live = new Map<string, { machine: string; session: LiveSession; here: boolean }[]>();
@@ -3011,6 +3026,8 @@ function conversationElsewhere(
  * project with none yet, none of this machine's idle — while an agent of this
  * project runs on another machine (by the directory it runs in) is started
  * only after a yes: two agents would work in one repository from two machines.
+ * The HQ and intercom sessions there do not count, and a focused start is asked
+ * only about one on work like its topic (vdx-ai-predictable DL #33).
  *
  * Another machine's conversation is continued on that machine, so two
  * machines never write to one conversation; one whose machine is unknown, or
@@ -3024,6 +3041,7 @@ function chooseConversation(
   deps: AiDeps,
   canAsk: boolean,
   shown: readonly Shown[] = [],
+  topic = '',
 ): ConversationChoice {
   if (!isClaude(plan.command)) return { args: plan.resumeArgs, lines: [] };
   const {
@@ -3045,7 +3063,7 @@ function chooseConversation(
     show,
     running,
     take,
-  } = conversationContext(plan, deps, [], shown);
+  } = conversationContext(plan, deps, [], shown, topic);
   if (plan.resumeArgs.length === 0) return fresh(silent);
   if (all.length === 0) {
     return fresh([asideCount ? onlyAside : 'no conversation of this project yet — starting a new one', ...silent]);
@@ -6168,7 +6186,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       choice = live
         ? { args: resumeId(live), lines: [`the agent is in conversation ${live.slice(0, 8)} — resuming it`] }
         : chooseConversation(plan, deps, false);
-    } else choice = chooseConversation(plan, deps, !opts.dryRun, shownInList);
+    } else choice = chooseConversation(plan, deps, !opts.dryRun, shownInList, normalizeTopic(opts.topic ?? ''));
     plan = { ...plan, resumeArgs: choice.args };
   }
 

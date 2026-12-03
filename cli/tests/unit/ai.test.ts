@@ -4194,7 +4194,16 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
     // about those very two followed. `n` in a list is already the choice (vdx-ai DL #29).
     describe('agents of the project on another machine', () => {
       const remoteHome = '/Users/remote';
-      type There = { pid: number; session: string; id: string; focused: boolean; topic?: string };
+      type There = {
+        pid: number;
+        session: string;
+        id: string;
+        focused: boolean;
+        topic?: string;
+        title?: string;
+        hq?: boolean;
+        mail?: boolean;
+      };
       /** At a terminal here, m3 running `agents` in the project; the attach is only noted. */
       const withM3 = (agents: There[]) => {
         const env = path.join(base, 'env-m3.yaml');
@@ -4239,9 +4248,10 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
                       draft: 0,
                       focused: a.focused,
                       topic: a.topic ?? null,
-                      mail: false,
+                      mail: a.mail ?? false,
+                      hq: a.hq ?? false,
                       openAt: [],
-                      title: null,
+                      title: a.title ?? null,
                       empty: false,
                       finished: false,
                     })),
@@ -4251,6 +4261,9 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
                 },
         };
       };
+      // The run's own pid outside the process tree: under a live Claude Code (`claude`, as this profile names
+      // the agent) a topic would read as a change of that session's topic.
+      const NO_AGENT = 9_999_991;
       const ask = (d: AiDeps, questions: string[]): AiDeps => ({
         ...d,
         ask: (q) => (questions.push(q), answers.shift() ?? null),
@@ -4273,21 +4286,69 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         expect(tmux.hasSession('proj@testhost')).toBe(true);
       });
 
-      it('…one the list did not show — a plain session — is still asked about, and only it is named', () => {
+      it('…and a plain session the list did not show is not asked about either: nothing says it is the same work', () => {
         const questions: string[] = [];
         const d = ask(
           withM3([
             { pid: 20001, session: 'proj@m3', id: ID.c, focused: true, topic: 'Нидерланды' },
-            { pid: 20002, session: 'proj@m3-2', id: ID.d, focused: false },
+            { pid: 20002, session: 'proj@m3-2', id: ID.d, focused: false, title: 'Сезон скидок' },
           ]),
           questions,
         );
-        answers = ['n', ''];
-        expect(runAi({ ...opts, path: root, focused: true, detach: false }, d)).toBe(EXIT_LAUNCH_FAILED);
-        expect(questions[1]).toBe('Start a new conversation here, on testhost, anyway? [y/N]: ');
-        expect(text()).toContain('an agent of this project is running on m3 now (proj@m3-2, idle)');
-        expect(text()).not.toContain('(proj@m3, idle)');
+        answers = ['n'];
+        expect(runAi({ ...opts, path: root, focused: true, detach: false }, d)).toBe(EXIT_OK);
+        expect(questions).toEqual(['Which one, or the new one’s topic? [Enter: n]: ']);
+        expect(tmux.hasSession('proj@testhost')).toBe(true);
+      });
+
+      // lft, 2026-12-03: the HQ session on m3 handed the person a line for a focused session on lft, and the
+      // start asked about that very HQ session (vdx-ai-predictable DL #33).
+      it('a topic, and only the HQ and intercom sessions or other work there: started, nothing asked', () => {
+        const questions: string[] = [];
+        const d = ask(
+          withM3([
+            { pid: 20001, session: 'proj@m3-hq', id: ID.c, focused: false, hq: true, title: 'выгрузка карт' },
+            { pid: 20002, session: 'proj@m3-mail', id: ID.d, focused: false, mail: true, title: 'выгрузка карт' },
+            { pid: 20003, session: 'proj@m3', id: ID.b, focused: false, title: 'Сезон скидок' },
+          ]),
+          questions,
+        );
+        expect(runAi({ ...opts, path: root, focused: true, topic: 'выгрузка карт', detach: false }, d, NO_AGENT)).toBe(
+          EXIT_OK,
+        );
+        expect(questions).toEqual([]);
+        expect(text()).not.toContain('an agent of this project');
+        expect(tmux.hasSession('proj@testhost')).toBe(true);
+      });
+
+      it('a topic like the title of a plain session there: asked, and the line says what is alike', () => {
+        const questions: string[] = [];
+        const d = ask(
+          withM3([{ pid: 20003, session: 'proj@m3', id: ID.b, focused: false, title: 'Выгрузка счетов' }]),
+          questions,
+        );
+        answers = [''];
+        expect(runAi({ ...opts, path: root, focused: true, topic: 'выгрузка карт', detach: false }, d, NO_AGENT)).toBe(
+          EXIT_LAUNCH_FAILED,
+        );
+        expect(questions).toEqual(['Start a new conversation here, on testhost, anyway? [y/N]: ']);
+        expect(text()).toContain(
+          'an agent of this project is running on m3 now (proj@m3, idle), on «Выгрузка счетов» (alike: выгрузка)',
+        );
         expect(tmux.hasSession('proj@testhost')).toBe(false);
+      });
+
+      it('--new: the HQ session there is not asked about, a plain one is', () => {
+        const hq = { pid: 20001, session: 'proj@m3-hq', id: ID.c, focused: false, hq: true };
+        const questions: string[] = [];
+        answers = [''];
+        const both = ask(withM3([hq, { pid: 20003, session: 'proj@m3', id: ID.b, focused: false }]), questions);
+        expect(runAi({ ...opts, path: root, fresh: true, detach: false }, both)).toBe(EXIT_LAUNCH_FAILED);
+        expect(questions).toHaveLength(1);
+        expect(text()).not.toContain('proj@m3-hq');
+        expect(runAi({ ...opts, path: root, fresh: true, detach: false }, ask(withM3([hq]), questions))).toBe(EXIT_OK);
+        expect(questions).toHaveLength(1);
+        expect(tmux.hasSession('proj@testhost')).toBe(true);
       });
     });
   });

@@ -1044,6 +1044,31 @@ infra-hq `nas-info/cmux-unattached-tmux-sessions`: видеть сессии tmu
 **Implication:** CLI — следующий minor после zoxide (0.64 → 0.65 или вместе); `--report` получает сессии и адреса
 машины (старый vdx их не шлёт — тогда как сейчас); итог nas-info со ссылкой на письмо.
 
+### #33 / 2026-12-03 / Вопрос «an agent of this project runs on …» — только о сессии человека; `--focused` — о похожей работе
+
+**Source:** user
+**Basis:** user-stated
+**Basis-detail:** владелец 2026-12-03 (lft, focused-сессия vdx «Вопрос про агента на другой станции»): вывод
+`vdx ai '/Volumes/Working/ObsidianVault' --focused "Patient Fusion — выгрузка карт Димы и Лены"` — «an agent of this
+project is running on m3 now (ObsidianVault@m3-hq, idle) … Start a new conversation here, on lft, anyway? [y/N]»;
+«Пришла пора разобраться зачем подтверждение в этом случае нужно», «по флагам даже метчинга нет», «мне hq дала bash и
+его запускаю и такое сообщение вижу. Ладно если бы был похожий запрос в чатах других». Замер: `vdx ai --report` m3 —
+одна живая сессия проекта, pid 3437, `hq: true`, заголовок «Слой смысла echelon:whatsup»; `--list` lft — она же в
+группе HQ SESSION.
+**Context:** DL #29 кристалла `vdx-ai`: новый разговор при агенте проекта на другой машине — после «да». `fresh` в
+`conversationContext` (`cli/src/ai.ts`) брал любую живую сессию проекта там, по каталогу: режим (`hq`, `mail` отчёта
+`--report`) и тема не читались. `chooseFocused` при этом уже сверил тему с focused-сессиями обеих машин и ничего не
+нашёл, а следом спросили о любой. Предсказано в hq-session-mode Sidetrack #2 («лишний вопрос, не потеря»).
+**Why:** вопрос стоит на том, что два агента сделают в репо одну работу. HQ и intercom ведут свою и на этой машине
+идут рядом с сессиями человека без вопроса — на другой так же. `--focused "<тема>"` уже называет свою работу: здесь
+она идёт рядом с любым агентом проекта, вопрос нужен только при похожей там. Похожесть — та же, что у списка
+`--focused`: общее слово темы (у простой сессии — заголовка разговора).
+**Implication:** `asked` вместо `unseen` в `conversationContext`: без HQ и intercom; при `plan.focused` — только с общим
+словом, строка называет тему и слова; без темы — никого. Старый vdx без отчёта — режим неизвестен: простой старт
+спрашивает. Тест `…one the list did not show — a plain session — is still asked about` (Sidetrack #20) заменён: без
+темы простая сессия m3 вопроса больше не даёт. Четыре теста `ai.test.ts` («agents of the project on another machine»)
+падают без правки. CLI 0.79 (minor: меняется поведение старта), плагин 0.16.1 — скилл.
+
 ## Sidetracks
 
 ### #1. listConversations читает только 30 файлов, а список об этом молчит
