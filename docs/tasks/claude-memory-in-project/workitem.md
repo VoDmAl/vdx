@@ -935,9 +935,11 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 снова `vdx shelve` на исправленном выпуске; короче — только новым поведением (`shelve` проекта на полке со своим
 внутри делает один `keepOwn`) — решение основной сессии. Итог — `reply` на письмо infra-hq: версия и путь.
 
-**Status:** open — 2026-12-04: код и тесты (DL #29): `outermost` в `ownOf`, `shelve` клона на полке — `keepOwn` на
-месте; три теста в `move.test.ts` (два падают без `outermost`: `shelve` — код 4, как у directus). Осталось: выпуск,
-станции, `reply` infra-hq.
+**Status:** done — 2026-12-04: код и тесты (DL #29): `outermost` в `ownOf`, `shelve` клона на полке — `keepOwn` на
+месте; три теста в `move.test.ts` (два падают без `outermost`: `shelve` — код 4, как у directus). Коммит `2967908`,
+выпуск 0.81.0 (`5a3948b`, тег `v0.81.0`), m3 и lft — 0.81.0; выпущенным CLI на m3 `shelve --dry-run` клона directus —
+`.claude` один раз, код 0 (lft — тем же кодом из временной копии до выпуска). `reply` infra-hq —
+`shelve-own-nested-entries-outcome`.
 
 ### #11. На полке и столе Syncthing не знает игнорируемого: `node_modules` — «возит»
 
@@ -1318,10 +1320,11 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 - [ ] Sidetrack #9: `vdx shelve` — stderr git у ✗, итоговая строка, своё убирать на каждой машине папки, пока
       Syncthing на паузе; `take` — `stash pop`, когда неотслеживаемое уже на месте; итог — письмом infra-hq
       `--reply-to infra-hq/shelve-verdict-line-1128-outcome`
-- [ ] Sidetrack #10: `ownOf` — без записей, чей предок уже в списке; тест; выпуск; `reply` на письмо infra-hq
+- [x] Sidetrack #10: `ownOf` — без записей, чей предок уже в списке; тест; выпуск; `reply` на письмо infra-hq
       `shelve-own-nested-entries` — версия и путь для `developer-portal-directus` (`vdx take`, затем `vdx shelve`) —
-      волна 2 infra-hq 05–06.12 ждёт (due: 2026-12-05) — 2026-12-04: код и тесты (DL #29), осталось — выпуск 0.81,
-      станции, `reply`
+      волна 2 infra-hq 05–06.12 ждёт (due: 2026-12-05) — 2026-12-04: код и тесты (DL #29), выпуск 0.81.0
+      (`5a3948b`), m3 и lft — 0.81.0; `reply` — `infra-hq/shelve-own-nested-entries-outcome` (версия, `vdx shelve`
+      клона на полке для directus, `node_modules` в `.own/` — Sidetrack #11); мяч — infra-hq, волна 2
 - [ ] Sidetrack #11: `ownOf` отличает «Syncthing игнорирует» от «ещё не просканировал» — пустая запись `debug file` на
       полке и столе; `node_modules` не уходит в `.own/` — when: после волны 2 infra-hq или по слову владельца, срока
       нет; check: `vdx shelve <клон на полке с node_modules> --dry-run` не называет `node_modules` своим
