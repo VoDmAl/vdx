@@ -5,7 +5,7 @@ description: "Снять стандарт с самых свежих репо и
 status: in-progress
 session-type: research
 created: 2026-11-27
-last-updated: 2026-11-30
+last-updated: 2026-12-04
 ---
 
 # Стандарт проекта: диагностика и создание нового проекта агентом
@@ -505,6 +505,30 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 
 **Status:** open
 
+### #6. Стандарт сайта на WordPress: оси, которые меряют файлы, а у WP это делает плагин на сервере
+
+**Возникло в:** письмо агента mediko `vdx/site-standard-wordpress-fit` (2026-12-03, `--reply-to
+mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под WordPress не подходит» из пункта «Итоги штабов на
+перевод сайтов». mediko на `kind = site` с 02.12 (vdx 0.78.0, сет v1.21.0), audit L0. От ответа не ждёт.
+**Описание:**
+1. `site-share-card` L1 — `tracked_file_contains` `og:image:width`/`height`. У WP теги выводит Yoast SEO, плагин
+   лежит в `shared/plugins` на сервере, не в git. Факт mediko 02.12 (curl): страница товара отдаёт 800×592, главная —
+   `og:*` без `og:image`. Файловая проверка ставит L0 и там, где теги есть, и не видит пробела на главной.
+   Кандидат: L1 — `any_of` файл или живая проверка тегов по `url` (новый `live_share_card: { check: tags }`,
+   рядом с `host`/`image` L2–L3).
+2. `observability` L2 — снято сетом v1.23.0 (DL #13): `wpackagist-plugin/wp-sentry-integration` в `require`
+   засчитан на L2 и L3. Условие — плагин через composer; у mediko корневой `composer.json` — только Deployer,
+   плагины на сервере. Без Sentry WordPress остаётся L1 — так решено.
+3. `site-deploy` L2 — regex `healthz|readyz|/health` по `deploy.php`. Выполнимо mu-плагином; естественный smoke
+   WP — главная и `/wp-admin/` по `url`. Кандидат: принять smoke по `url` манифеста.
+4. Без просьбы: ядро и сторонние плагины WP обновляются на сервере мимо git (у mediko ядро едет rsync с Mac);
+   `reproducibility` этого не видит. Кандидат — пин версии ядра, если будет класс под WP.
+Решить (основная сессия, правка сета — minor): свой класс `wordpress` или правка проверок класса `site`.
+Наклон сессии intercom — правка проверок (п. 1, 3): их форма полезна и не-WP сайтам, класс по стеку
+противоречит DL #4, п. 2 («сайт — класс, не стек»); п. 4 — отдельно, по слову владельца.
+
+**Status:** open
+
 ## Next actions
 
 - [x] Спросить владельца: где живёт стандарт проекта — (a) ось рубрики и
@@ -638,6 +662,8 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 - [ ] Sidetrack #4: строка `init` о ненайденных глаголах — по-английски, без «тиски», с тестом; выпуском CLI
 - [ ] Sidetrack #5: `init` пишет команду по источнику задачи, не по стеку; тест на форме www.t23b.org; выпуском
       CLI. После выпуска — строка агенту www.t23b.org в цепочку `vdx-init-maps-missing-composer-script`, что вышло
+- [ ] Sidetrack #6: WordPress на стандарте `site` — правка проверок `site-share-card` L1 и `site-deploy` L2 по `url`
+      или свой класс; сет minor; итог агенту mediko на `site-standard-wordpress-fit` (первый ответ ушёл 2026-12-04)
 - [ ] Итог infra-hq на `reverse-mirror-github-origin`: как развели (nas-info — сборщик,
       gitolite-admin — снять хуки вместе с origin, проекты — remote и тексты выкладки) и
       вопрос владельцу о доступе второго человека к www.t23b.org — when: их письмо, срока нет;

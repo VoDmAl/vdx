@@ -5,7 +5,7 @@ description: "Класс из манифеста vdx выключает в се�
 status: ready
 session-type: research
 created: 2026-11-29
-last-updated: 2026-11-30
+last-updated: 2026-12-04
 ---
 
 # Набор плагинов и MCP по классу проекта
@@ -187,12 +187,13 @@ global-auth вызывали 3 проекта из 53, все три — про�
 - [x] Сет: класс `content` в `kinds` и правило `content-without-code-plugins` в `vdx-environment.yaml`, одним тегом — v1.23.0, `fd473f8`, тег в origin 2026-11-30 (`git ls-remote`)
 - [ ] Сет v1.23.0 в vdx (основная сессия): `cli/rubric/vdx-rubric.yaml` — копия сета, `DEFAULT_BASELINE` в `cli/src/init.ts` — `@v1.23.0`, зеркала `docs/specs/vdx-rubric.example.yaml` и `docs/specs/vdx-environment.example.yaml` (в vdx они на v1.21.0: v1.22.0 тоже не перенесён); тест — `init --kind content` принят; `npm run check`
 - [ ] Выпуск vdx с сетом v1.23.0 — `vdx publish minor`, владелец в своём терминале (`--dry-run` до строки); без него `vdx init --kind content` отказывает, а у evermind `observability` в audit остаётся L1. Шаг владельца названия штабу (`reply` на `plugins-content-round2-word`)
-- [ ] После выпуска — письмо t23b-content (`vdx init --kind content`, затем сессия через `vdx ai`); первое письмо после тега ушло 2026-11-30 (`t23b-content/content-class-v1.23.0`)
-- [ ] Вживую: ключ `skillOverrides` для навыков аккаунта — в первой сессии t23b-content с правилом в списке навыков нет docx, pptx, xlsx, google-workspace, morning, import-memory
-- [ ] Замер «после» на первой сессии t23b-content с правилом, тем же разбором; итог — штабу reply в цепочку `plugins-content-round2-word`
+- [ ] После выпуска — письмо t23b-content, только если `vdx init --kind content` при существующем `mise.toml` допишет что-то кроме `kind`: ключ у них уже стоит руками (`t23b-content/mise.toml`, коммит `9806540`, письмо `vdx/content-class-applied-and-measured`, 2026-11-30); проверить `init --kind content --dry-run` на их клоне
+- [x] Вживую: ключ `skillOverrides` для навыков аккаунта — 2026-11-30 t23b-content: `vdx ai --new --dry-run` — `matched: … content-without-code-plugins …`, шесть `skillOverrides` `off`; в стартовом списке навыков их нет (письмо `content-class-applied-and-measured`)
+- [x] Замер «после» — 2026-11-30 t23b-content, фоновый `claude -p` с теми же `--settings` (сессия `8ffc9434-…`): первый запрос 66 515 токенов против 73 885 до правила (`c5c1e8ea-…`), список навыков 12,5 → 10,8 тыс.; mattpocock-skills и global-auth на месте. Итог штабу — 2026-12-04 письмом `infra-hq/content-class-measured-after` (`--reply-to vdx/content-class-applied-and-measured`)
 - [ ] Sidetrack #1: `kind` манифеста в контексте `planLaunch`, правило на `manifest_kind` — выпуском vdx, основная сессия
 - [ ] Sidetrack #2: правила для `site` и `sandbox` — when: слово владельца (вопрос 3 предложения штабу); check: `/vdm:intercom check`
-- [ ] Sidetrack #3: отчёт «цена / вызовы» — когда штаб примет предложение (пересмотр штаба 2026-12-14): команда vdx, первый прогон по 11 проектам с computer-use, итог письмом штабу
+- [ ] Sidetrack #3: отчёт «цена / вызовы» — штаб принял форму как предложена 2026-11-30, вопроса владельцу нет (письмо `vdx/plugins-report-owner-question-outcome`): команда vdx, первый прогон руками по 11 проектам с computer-use, итог письмом infra-hq без `waits`, внутри таблица «проект × плагин / MCP / навык» и строки «0 вызовов: выключить?» с готовым ходом (их штаб кладёт вопросами в лист владельца) — к пересмотру штаба (due: 2026-12-14)
+- [ ] Sidetrack #3: после первого прогона — бриф nas-info на расписание отчёта (раз в месяц, m3, как topgrade)
 
 ## References
 

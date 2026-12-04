@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-02
+last-updated: 2026-12-04
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -362,7 +362,32 @@ JSON; что делать, когда два правила задают оди�
 **Status:** done — 2026-11-27: склейка `--settings` в vdx 0.69.0 (`ceaf216`), правило `vercel-only-in-vercel-projects`
 в сете v1.20.0, `--dry-run` на m3 и lft; итоги infra-hq и echelon отправлены
 
+### #7. Шаг HQ: адрес запустившей сессии — `@vdx_by_session`; закрытие шага — у echelon
+
+**Возникло в:** письма `vdx/hq-step-closes-itself` (t23b-program, 01.12), `vdx/hq-step-question-wait-owner-word` и
+`vdx/step-launcher-address` (echelon, 02.12), взяты сессией intercom vdx 04.12.
+**Описание:** шаг, поднятый `--focused --detach` из оболочки агента, не знает, какая сессия его запустила: `@vdx_by`
+даёт только вид (`startedBy`, `cli/src/ai.ts`). «HQ-сессия того же проекта» не годится: 02.12 на lft `limeflow@lft-3`
+— `@vdx_by hq`, а запустила его HQ space-hq. echelon решил (их `hq-session` DL #25, по слову владельца 02.12 «если
+он задаст вопрос и закроется, то ответ ему — это новая сессия???»): шаг с вопросом спрашивает запустившую через
+SendMessage, ждёт и продолжает; `vdx ai --close` — только без открытых вопросов. Когда закрываться, шагу говорит их
+хук старта (плагин echelon 0.6.55); строку `vdx ai --check` правилом о закрытии не дополнять — будет две. Значит,
+п. 1 t23b-program (шаг закрывается сам, с вопросами — `--close --waiting`) у vdx не делается: закрытие — у echelon,
+`--close --waiting` шагу с вопросом — нет.
+Что нужно от vdx: при старте с `--detach` из оболочки агента — опция панели рядом с `@vdx_by`, предложение echelon —
+`@vdx_by_session` = `<имя сессии tmux запустившей> <id панели> <машина>` (`space-hq@lft-hq %12 lft`): имя tmux
+переживает `/clear` и `--restart`, по нему находят в ListAgents и `~/.claude/sessions/*.json` (поле `tmux`). Откуда:
+`TMUX_PANE` оболочки, где запущен vdx, — `tmux display -p -t "$TMUX_PANE" '#{session_name}'`; вне tmux — пусто.
+Форму решает основная сессия, ответ echelon — итогом на `step-launcher-address`: версия и форма поля. П. 2
+t23b-program (не закрывать шаг, где пишет человек) — intercom-session-mode Sidetrack #12.
+
+**Status:** open
+
 ## Next actions
+
+- [ ] Sidetrack #7: `@vdx_by_session` при `--detach` из оболочки агента; тест; выпуск; итог echelon на
+      `step-launcher-address` (версия и форма поля) и t23b-program на `hq-step-closes-itself` (п. 1 — у echelon,
+      п. 2 — версия Sidetrack #12 intercom-session-mode)
 
 - [x] Код: `--hq`, метка, сессия, `agent.hq_args`, список, `--restore`, `vdx move`, `--check`; тема как первый промпт; тесты
 - [x] Плагин: готовая строка в подсказке «вне темы», скилл, версия 0.14.0

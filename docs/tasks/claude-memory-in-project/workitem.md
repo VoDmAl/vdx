@@ -5,7 +5,7 @@ description: "Держит память агента в папке проект�
 status: in-progress
 session-type: prd-prep
 created: 2026-10-22
-last-updated: 2026-11-22
+last-updated: 2026-12-04
 ---
 
 # Память Claude внутри проекта
@@ -894,6 +894,27 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 
 **Status:** open
 
+### #10. `vdx shelve`: «.claude/memory did not copy» — в списке своего и папка, и вложенное в неё
+
+**Возникло в:** письмо infra-hq `vdx/shelve-own-nested-entries` (2026-12-04, ждёт: волна 2 переноса на полку —
+47 shelve 05–06.12 — и `trading-tools-bookmap` с тем же списком; кристалл infra-hq `projects-to-desk-and-shelf`).
+**Описание:** `vdx shelve ~/AI Projects/GA/developer-portal-directus` (0.80.0, m3, 04.12 13:05 EST) — код 4,
+`✗ .claude/memory did not copy — its own stays inside the clone, as it was`. Перенос на m3 и lft прошёл, своё
+в клоне цело (сверено описью infra-hq), но клон на полке не на ветке сервера и `.own/` нет. Причина — список в
+`ownOf` (`cli/src/own.ts`): `git ls-files --others --ignored --exclude-standard --directory` в этом клоне даёт
+`.claude/`, `.claude/memory/`, `.claude/settings.local.json` — папку, где всё игнорируется, и каждое правило
+внутри (`.git/info/exclude:7 /.claude/memory/`, `~/.config/git/ignore:1 **/.claude/settings.local.json`;
+сверено сессией intercom 04.12 на клоне на полке). `copyFiles` после `cp -pR .claude files/.claude` кладёт
+`.claude/memory` внутрь существующей — `files/.claude/memory/memory/`, `diff -rq` расходится. Тот же список
+идёт в `state.files` (`restoreOwn`), в `rm -rf` своего и в `keepSecondClone`.
+Что поправить (основная сессия): в `ownOf` выбрасывать запись, чей предок уже в списке; тест — «папка +
+вложенная папка + вложенный файл», падает без правки. Вычистить `developer-portal-directus`: `shelve` проекта на
+полке отказывает (`… is on the shelf already`, `cli/src/shelf.ts:392`), поэтому путь сегодня — `vdx take` и
+снова `vdx shelve` на исправленном выпуске; короче — только новым поведением (`shelve` проекта на полке со своим
+внутри делает один `keepOwn`) — решение основной сессии. Итог — `reply` на письмо infra-hq: версия и путь.
+
+**Status:** open
+
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
       `reply` nas-info (`vdx-move-zoxide-paths-outcome`) с версией
@@ -1233,6 +1254,9 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 - [ ] Sidetrack #9: `vdx shelve` — stderr git у ✗, итоговая строка, своё убирать на каждой машине папки, пока
       Syncthing на паузе; `take` — `stash pop`, когда неотслеживаемое уже на месте; итог — письмом infra-hq
       `--reply-to infra-hq/shelve-verdict-line-1128-outcome`
+- [ ] Sidetrack #10: `ownOf` — без записей, чей предок уже в списке; тест; выпуск; `reply` на письмо infra-hq
+      `shelve-own-nested-entries` — версия и путь для `developer-portal-directus` (`vdx take`, затем `vdx shelve`) —
+      волна 2 infra-hq 05–06.12 ждёт (due: 2026-12-05)
 
 ## References
 
