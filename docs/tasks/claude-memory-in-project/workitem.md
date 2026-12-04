@@ -1025,10 +1025,12 @@ not copy — its own stays inside the clone, as it was`. Перенос на m3 
 и `cp -pR` пишет поверх неё — проверить тем же тестом. Тест — игнорируемая папка с битой ссылкой внутри: `shelve` даёт
 код 0 и ссылку в `.own/…/files/`, `take` возвращает; падает без флага. Итог — `reply` на письмо infra-hq: версия; они
 повторят `vdx shelve /Volumes/Working/repos/github.com/LimeFinTech/trading-tools-bookmap`, как называет строка `✗`.
-**Status:** open — 2026-12-04: `same()` — `diff -rq --no-dereference` в `copyFiles` и `restoreOwn`, `present()` (`lstat`)
+**Status:** done — 2026-12-04: `same()` — `diff -rq --no-dereference` в `copyFiles` и `restoreOwn`, `present()` (`lstat`)
 вместо `fs.existsSync` у возврата. Два теста в `move.test.ts`: битая ссылка в игнорируемой папке и наверху — без флага
 `shelve` даёт код 4, как у bookmap; ссылка на другое уже на месте — без `lstat` `take` молча пишет поверх (код 0), с ним —
-остаётся, названа, набор цел. 975 тестов. Осталось: выпуск 0.82.1 (0.82.0 вышел до письма), станции, `reply`.
+остаётся, названа, набор цел. 975 тестов. Коммит `f8ea483`, выпуск 0.82.1 (`1ad0634`; 0.82.0 вышел до письма), m3 и
+lft — 0.82.1. На настоящем `node_modules` bookmap (m3, копия в scratchpad, убрана): `diff -rq` — код 2,
+`--no-dereference` — 0. `reply` — `shelve-own-broken-link-outcome`.
 
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
@@ -1382,10 +1384,11 @@ not copy — its own stays inside the clone, as it was`. Перенос на m3 
       `reply` на письмо infra-hq `take-second-clone-refs` с версией — волна 2 infra-hq двойные клоны без неё не
       трогает (due: 2026-12-05) — 2026-12-04: перенос (DL #30), `a6a0ede`, выпуск 0.82.0 (`7aa34c5`), m3 и lft — 0.82.0;
       `reply` — `infra-hq/take-second-clone-refs-outcome`; мяч — infra-hq
-- [ ] Sidetrack #13: `diff -rq --no-dereference` в `copyFiles` и `restoreOwn` (`cli/src/own.ts:157`, `:470`); тест —
+- [x] Sidetrack #13: `diff -rq --no-dereference` в `copyFiles` и `restoreOwn` (`cli/src/own.ts:157`, `:470`); тест —
       игнорируемая папка с битой ссылкой; выпуск; `reply` на письмо infra-hq `shelve-own-broken-link` с версией —
       волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05) — 2026-12-04: код и тесты,
-      осталось — выпуск 0.82.1 (0.82.0 вышел раньше), станции, `reply`
+      выпуск 0.82.1 (`1ad0634`; 0.82.0 вышел раньше), m3 и lft — 0.82.1; `reply` —
+      `infra-hq/shelve-own-broken-link-outcome`; мяч — infra-hq (bookmap, волна 2)
 
 ## References
 
