@@ -204,6 +204,78 @@ function keepBeside(clone: string, own: Own, deps: MoveDeps): (() => void) | nul
   return () => dropSet(kept.set);
 }
 
+/** A ref of the second clone the project lacks: its sha, its name (`refs/remotes/origin/legacy`). */
+interface Ref {
+  sha: string;
+  ref: string;
+}
+
+const SECOND_CLONE_REFS = 'refs/vdx-second-clone';
+
+/**
+ * The second clone's branches (local and remote) whose tip no ref of the project reaches, and its tags the project
+ * does not have as they are; null — git could not tell (claude-memory-in-project DL #30: `finamtrade-modules` lost
+ * 14 server branches, a tag and its master with the clone).
+ */
+function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | null {
+  const p = shellQuote(project);
+  const ran = deps.sh(
+    [
+      `cd ${shellQuote(clone)} || exit 1`,
+      `refs=$(git --no-optional-locks for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes refs/tags) || exit 1`,
+      'printf "%s\\n" "$refs" | while read -r sha ref; do',
+      '  [ -n "$ref" ] || continue',
+      '  case "$ref" in',
+      '    (*/HEAD) ;;',
+      `    (refs/tags/*) [ "$(git -C ${p} --no-optional-locks rev-parse -q --verify "$ref" 2>/dev/null)" = "$sha" ] || echo "missing $sha $ref";;`,
+      `    (*) if git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :; else echo "missing $sha $ref"; fi;;`,
+      '  esac',
+      'done',
+      'echo done',
+    ].join('\n'),
+  );
+  const lines = (ran?.stdout ?? '').split('\n');
+  if (!ran || ran.status !== 0 || !lines.includes('done')) return null;
+  return lines.flatMap((l) => {
+    const m = /^missing ([0-9a-f]{40,64}) (refs\/\S+)$/.exec(l);
+    return m ? [{ sha: m[1]!, ref: m[2]! }] : [];
+  });
+}
+
+/**
+ * `vdx take`, before the pause: the second clone's refs the project lacks go into the project under
+ * `refs/vdx-second-clone/<date>/`, each read back. Returns the undo (the refs go), or null after the reason is said.
+ */
+function keepRefs(clone: string, project: string, missing: Ref[], deps: MoveDeps): (() => void) | null {
+  const base = `${SECOND_CLONE_REFS}/${deps.today}`;
+  const into = (r: Ref) => `${base}/${r.ref.slice('refs/'.length)}`;
+  const git = (args: string[]) => deps.sh(`git -C ${shellQuote(project)} ${args.map(shellQuote).join(' ')} 2>&1`);
+  const undo = () => {
+    for (const r of missing) git(['update-ref', '-d', into(r)]);
+  };
+  const fetched = git([
+    'fetch',
+    '-q',
+    '--no-tags',
+    '--no-write-fetch-head',
+    clone,
+    ...missing.map((r) => `+${r.ref}:${into(r)}`),
+  ]);
+  const wrong = missing.filter((r) => git(['rev-parse', '-q', '--verify', into(r)])?.stdout.trim() !== r.sha);
+  if (!fetched || fetched.status !== 0 || wrong.length) {
+    undo();
+    const why = fetched && fetched.status !== 0 ? fetched.stdout.trim().split('\n').pop() : '';
+    deps.log(
+      `✗ ${path.basename(clone)}: its branches and tags did not go into the project${why ? ` — ${why}` : ''}; nothing moves`,
+    );
+    return null;
+  }
+  deps.log(
+    `✓ ${path.basename(clone)}: ${missing.length} branch(es) and tag(s) → ${path.basename(project)} under ${base}/`,
+  );
+  return undo;
+}
+
 /** The link `vdx take` leaves on the shelf for a project going to `to`, or null with the reason in `notes`. */
 function takeLink(
   root: string,
@@ -241,15 +313,42 @@ function takeLink(
       notes.push(`second clone ${tilde(clone, home)}: ${work.join(', ')} — its own, left as it is; no link made`);
       return null;
     }
+    const missing = missingRefs(clone, root, deps);
+    if (!missing) {
+      notes.push(
+        `second clone ${tilde(clone, home)}: git cannot tell which of its branches and tags the project has — left as it is; no link made`,
+      );
+      return null;
+    }
     const beside = `${path.basename(clone)}${OWN_SUFFIX}/${deps.today} second clone/`;
     notes.push(
       `second clone ${tilde(clone, home)}: nothing of its own — the link takes its place${
+        missing.length
+          ? `; branches and tags the project lacks go into it first, under ${SECOND_CLONE_REFS}/${deps.today}/: ${named(
+              missing.map((r) => r.ref.slice('refs/'.length)),
+            )}`
+          : ''
+      }${
         own.carried.length
           ? `; files git ignores, which Syncthing carries, go beside it into ${beside}: ${named(own.carried)}`
           : ''
       }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
     );
-    if (own.carried.length) planned.prepare = () => keepBeside(clone, own, deps);
+    if (missing.length || own.carried.length)
+      planned.prepare = () => {
+        const undoRefs = missing.length ? keepRefs(clone, root, missing, deps) : () => {};
+        if (!undoRefs) return null;
+        if (!own.carried.length) return undoRefs;
+        const undoFiles = keepBeside(clone, own, deps);
+        if (!undoFiles) {
+          undoRefs();
+          return null;
+        }
+        return () => {
+          undoFiles();
+          undoRefs();
+        };
+      };
     return { ...base, link: { path: clone, target: target(clone) }, dropClone: true };
   }
   const place = placeFor(shelf, remote);

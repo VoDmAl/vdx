@@ -581,6 +581,41 @@ describe('vdx take and vdx shelve', () => {
     expect(logs.join('\n')).toContain('second clone ~/Working/repos/example.com/grp/proj: nothing of its own');
   });
 
+  it('take: branches and tags of a second clone that the project lacks go into the project before the link', () => {
+    secondClone();
+    // As finamtrade-modules (infra-hq take-second-clone-refs): a server branch only the clone knows, a tag.
+    const clone = onShelf(here);
+    const server = path.join(base, 'server.git');
+    git(clone, 'checkout', '-q', '-b', 'legacy');
+    write(path.join(clone, 'old.txt'), 'old\n');
+    git(clone, 'add', 'old.txt');
+    git(clone, 'commit', '-q', '-m', 'legacy work');
+    const legacy = git(clone, 'rev-parse', 'HEAD').toString().trim();
+    git(clone, 'push', '-q', server, 'legacy');
+    git(clone, 'fetch', '-q', server, '+refs/heads/*:refs/remotes/origin/*');
+    git(clone, 'checkout', '-q', '-');
+    git(clone, 'branch', '-q', '-D', 'legacy');
+    git(clone, 'tag', '-a', 'hotfix-1', '-m', 'hotfix', 'HEAD');
+    const tag = git(clone, 'rev-parse', 'refs/tags/hotfix-1').toString().trim();
+    fs.rmSync(onShelf(m3), { recursive: true });
+    fs.cpSync(clone, onShelf(m3), { recursive: true });
+
+    expect(take({}, {}, true)).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain(
+      'nothing of its own — the link takes its place; branches and tags the project lacks go into it first, under refs/vdx-second-clone/2026-10-27/: remotes/origin/legacy, tags/hotfix-1',
+    );
+    logs = [];
+    expect(take()).toBe(EXIT_MOVED);
+    const project = path.join(desk(here), 'GA', 'proj');
+    const ref = (name: string) =>
+      git(project, 'rev-parse', `refs/vdx-second-clone/2026-10-27/${name}`).toString().trim();
+    expect(ref('remotes/origin/legacy')).toBe(legacy);
+    expect(ref('tags/hotfix-1')).toBe(tag);
+    expect(git(project, 'tag').toString().trim()).toBe('');
+    for (const home of [here, m3]) expect(fs.lstatSync(onShelf(home)).isSymbolicLink()).toBe(true);
+    expect(logs.join('\n')).toContain('✓ proj: 2 branch(es) and tag(s) → proj under refs/vdx-second-clone/2026-10-27/');
+  });
+
   it('take: a second clone with its own work is left as it is, and no link is made', () => {
     secondClone();
     write(path.join(onShelf(here), 'draft.txt'), 'mine\n');

@@ -586,8 +586,10 @@ lost to Syncthing, and a folder deleted on one keeps the others' ignored files.
 Where the link goes: a project taken from the shelf — its own place there. Else the
 clone of its origin on the shelf (found by the remote, host and path, not by its place):
 when nothing in it is its own (commits no remote branch has, uncommitted files, stashes),
-the link takes its place — files git ignores that Syncthing carries (.env and the like) go
-beside it first, into <place>.own/<date> second clone/, and what Syncthing does not carry
+the link takes its place — its branches (local and remote) whose tip no ref of the project
+reaches, and its tags the project does not have, go into the project first, under
+refs/vdx-second-clone/<date>/; files git ignores that Syncthing carries (.env and the like) go
+beside it, into <place>.own/<date> second clone/, and what Syncthing does not carry
 (node_modules) goes with it; else it is named and left, and no link is made. No such clone —
 <shelf>/<host>/<path from the remote>. A project without origin lives on the desk only. A
 project of the desk taken again: its link follows it (--in another group), or is made

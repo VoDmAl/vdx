@@ -716,6 +716,26 @@ second clone/`, клон заменяется ссылкой. Клон со св
   переносами других проектов — после них, и только если переносы не отказаны.
 - Строка `✗` у `keepOwn` называет повтор: `vdx shelve '<место>'`.
 
+### #30 / 2026-12-04 / Ссылки второго клона, которых нет в проекте, — в проект под `refs/vdx-second-clone/<дата>/`
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** письмо infra-hq `take-second-clone-refs`: `take` 0.80.0 заменил ссылкой клон `finamtrade-modules`, где
+было 17 вершин, которых нет в проекте (ветки сервера, часть на сервере уже удалена, тег, локальный `master`); снимок
+restic 22.11 их держит. `ownOf` считает своим только коммиты не в *его же* удалённых ветках.
+**Context:** Sidetrack #12; «перенести или отказать — решение основной сессии».
+**Why:** отказ оставляет на полке второй клон без ссылки, и следующий `vdx shelve` проекта откажет: «place taken by a
+clone of it». Перенос сохраняет всё и даёт полке ссылку, как у второго клона без своего. Пространство имён вне
+`refs/heads` и `refs/tags`: `git push --follow-tags` и `vdx publish` не унесут старый тег на сервер, `git branch` не
+засорится, `git gc` объекты не тронет.
+**Implication:**
+- Не хватает в проекте: ветки (локальной или удалённой, кроме `*/HEAD`), чьей вершины не достигает ни одна ссылка
+  проекта; тега, которого у проекта нет с тем же объектом.
+- План (и `--dry-run`): строка второго клона называет их числом и именами и куда они уйдут.
+- `prepare` до паузы, на этой машине: `git fetch --no-tags --no-write-fetch-head <клон> +<ref>:refs/vdx-second-clone/<дата>/<ref без refs/>`
+  в проект, сверка каждой ссылки; не вышло — строка `✗`, ничего не едет; take не состоялся — ссылки убираются.
+- git не ответил, какие ссылки у клона, — второй клон остаётся, ссылки нет, как при своём.
+
 ## Sidetracks
 
 ### #1. Перенос папки и реестр intercom
@@ -979,6 +999,32 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 которых у проекта нет, падает без правки. (2) Холостой прогон: строка «second clone … nothing of its own»
 (`cli/src/shelf.ts:246`) называет и то, что придётся перенести. Перенести или отказать — решение основной сессии.
 Итог — `reply` на письмо: версия; правка может ехать в том же выпуске, что и Sidetrack #10 (0.81, ещё не вышел).
+**Status:** open — 2026-12-04: перенос, не отказ (DL #30); `missingRefs`/`keepRefs` в `shelf.ts`, тест «второй клон с
+удалённой веткой и тегом» падает без проверки; 973 теста. Холостой `take` рабочим CLI по 121 проекту `~/AI Projects` с
+`origin`: 13 вторых клонов без своего, у 6 — ветки и теги, которых нет в проекте (`ai/avatar_test`, `blueprints/avatar`,
+`WT/kratos-admin`, `options-maker/smart-delta-front`, `global_auth/ga-developer-portal`, `QA/global_auth_tests`); ручная
+сверка `kratos-admin` — `origin/develop` клона (`76fc41b`) не достижим из ссылок проекта. Осталось: выпуск 0.82, станции,
+`reply`.
+
+### #13. `vdx shelve`: «node_modules did not copy» — в игнорируемом битая ссылка, `diff -rq` идёт по ссылкам
+
+**Возникло в:** письмо infra-hq `vdx/shelve-own-broken-link` (2026-12-04 19:57Z, продолжение `shelve-own-nested-entries`;
+ждёт: волна 2 — 47 `shelve`, у многих `node_modules` — и вычистка `trading-tools-bookmap`; кристалл infra-hq
+`projects-to-desk-and-shelf`).
+**Описание:** `vdx shelve ~/AI Projects/trading-tools-bookmap` (0.81.0, m3, 04.12 14:56 EST) — код 4, `✗ node_modules did
+not copy — its own stays inside the clone, as it was`. Перенос на m3 и lft прошёл, своё цело (опись infra-hq), `.own/` нет.
+В `node_modules` 133 ссылки, одна битая: `node_modules/lft-bookmap-client` (локальный пакет, цели на m3 нет).
+Причина (сверено сессией intercom 04.12): `copyFiles` (`cli/src/own.ts:157`) — `cp -pR` копирует ссылку ссылкой, потом
+`diff -rq` идёт по ней и на битой выходит с кодом 2 (`No such file or directory`); проба в scratchpad это повторила. Тот
+же `diff -rq` у возврата своего в `vdx take` (`cli/src/own.ts:470`, `restoreOwn`): файл уже на месте — сверка упадёт так
+же, и запись уйдёт в «not back».
+Правка: `diff -rq --no-dereference` в обоих местах — ссылка сверяется как ссылка (цель — как у `readlink`), битая не
+ошибка, другая цель — код 1. Флаг проверен 04.12 на всех `diff` станций: m3 — `/opt/homebrew/bin/diff` (GNU 3.12) и
+`/usr/bin/diff` (Apple, FreeBSD); lft — `/usr/local/bin/diff` (GNU 3.12) и `/usr/bin/diff` (Apple): копия битой ссылки —
+код 0, ссылка с другой целью — код 1. Попутно: в `restoreOwn` `fs.existsSync(to)` для битой ссылки на месте — `false`,
+и `cp -pR` пишет поверх неё — проверить тем же тестом. Тест — игнорируемая папка с битой ссылкой внутри: `shelve` даёт
+код 0 и ссылку в `.own/…/files/`, `take` возвращает; падает без флага. Итог — `reply` на письмо infra-hq: версия; они
+повторят `vdx shelve /Volumes/Working/repos/github.com/LimeFinTech/trading-tools-bookmap`, как называет строка `✗`.
 **Status:** open
 
 ## Next actions
@@ -1332,6 +1378,9 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
       `git fetch` в проект под своё пространство имён или отказ с перечнем; то же в `--dry-run`; тест; выпуск;
       `reply` на письмо infra-hq `take-second-clone-refs` с версией — волна 2 infra-hq двойные клоны без неё не
       трогает (due: 2026-12-05)
+- [ ] Sidetrack #13: `diff -rq --no-dereference` в `copyFiles` и `restoreOwn` (`cli/src/own.ts:157`, `:470`); тест —
+      игнорируемая папка с битой ссылкой; выпуск; `reply` на письмо infra-hq `shelve-own-broken-link` с версией —
+      волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05)
 
 ## References
 
