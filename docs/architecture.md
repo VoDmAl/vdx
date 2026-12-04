@@ -134,9 +134,11 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   Syncthing на паузе: ссылка одной машины теряется, папка, удалённая на одной, остаётся у
   других с игнорируемым (DL #28 кристалла `claude-memory-in-project`).
 - `own.ts` — своё проекта, не его репо: `ownOf` (коммиты не в ветках remote, правки, stash,
-  игнорируемое git — возит ли его Syncthing, `syncthing cli debug file`); `keepOwn` после
-  `shelve` кладёт его в `<место>.own/<дата> shelve/` (`work.bundle`, `files/`, `state.json`,
-  `README`) и только после проверки ставит клон на ветку сервера; `restoreOwn` после `take`
+  игнорируемое git — возит ли его Syncthing, `syncthing cli debug file`; запись внутри
+  папки из того же списка уходит с папкой — `outermost`); `keepOwn` после `shelve` — или
+  вместо него, когда клон уже на полке, — кладёт его в `<место>.own/<дата> shelve/`
+  (`work.bundle`, `files/`, `state.json`, `README`) и только после проверки ставит клон на
+  ветку сервера; `restoreOwn` после `take`
   возвращает и удаляет набор, когда вернулось всё; `keepSecondClone` — игнорируемое второго
   клона перед тем, как его место займёт ссылка.
 - `mcp-server.ts` — MCP по stdio: `list_capabilities`, `vdx_audit`, глаголы,

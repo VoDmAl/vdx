@@ -15,6 +15,8 @@ import {
 } from './own.ts';
 import {
   carryOut,
+  EXIT_FAILED,
+  EXIT_MOVED,
   EXIT_USAGE,
   expandHome,
   loadProfile,
@@ -380,6 +382,9 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   const keyOf = remotes(deps);
   let scan: ShelfScan | null = null;
   const moves: Planned[] = [];
+  // Clones on the shelf with their own inside — a shelve that stopped half-way, work done on the shelf: their own
+  // goes beside them, as after a move; nothing moves (shelve-own-nested-entries, DL #29).
+  const inPlace: { root: string; line: string }[] = [];
   const refusals: string[] = [];
   for (const src of input.sources) {
     const found = projectRootOf(src, deps);
@@ -389,7 +394,13 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     }
     const { root } = found;
     if (within(root, shelf)) {
-      refusals.push(`${tilde(root, home)} is on the shelf already`);
+      const mine = mineOf(ownOf(root, deps));
+      if (!mine.length) log(`${tilde(root, home)} is on the shelf already, nothing of its own — nothing to do`);
+      else if (!inPlace.some((p) => p.root === root))
+        inPlace.push({
+          root,
+          line: `${tilde(root, home)} is on the shelf already — ⚠ its own: ${mine.join(', ')} — beside it in ${path.basename(root)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch; nothing moves`,
+        });
       continue;
     }
     const url = projectOrigin(root, deps);
@@ -434,8 +445,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     const others = scan.clones.filter((c) => c.key === remote.key && c.path !== to);
     if (others.length)
       notes.push(`another clone of its origin on the shelf: ${named(others.map((c) => tilde(c.path, home)))}`);
-    const own = ownOf(root, deps);
-    const mine = [...workOf(own), ...(own.carried.length ? [`git ignores ${named(own.carried)}`] : [])];
+    const mine = mineOf(ownOf(root, deps));
     if (mine.length)
       notes.push(
         `⚠ its own: ${mine.join(', ')} — after the move, beside it in ${path.basename(to)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch`,
@@ -455,5 +465,25 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     log('nothing moved');
     return EXIT_USAGE;
   }
-  return carryOut({ verb: 'shelve', moves, environment, dryRun: input.dryRun, into: `${tilde(shelf, home)}/` }, deps);
+  for (const p of inPlace) log(p.line);
+  let code = moves.length
+    ? carryOut({ verb: 'shelve', moves, environment, dryRun: input.dryRun, into: `${tilde(shelf, home)}/` }, deps)
+    : EXIT_MOVED;
+  if (!inPlace.length) return code;
+  if (input.dryRun) {
+    if (!moves.length) log('dry run: nothing changed');
+    return code;
+  }
+  // The moves were refused (a check, the person's no): the clones on the shelf stay as they are too.
+  if (code !== EXIT_MOVED && code !== EXIT_FAILED) return code;
+  for (const p of inPlace) {
+    log(`${path.basename(p.root)}:`);
+    if (!said(keepOwn(p.root, deps.today, deps), deps)) code = EXIT_FAILED;
+  }
+  return code;
+}
+
+/** What `vdx shelve` names as the project's own in its plan; [] — nothing goes beside the clone. */
+function mineOf(own: Own): string[] {
+  return [...workOf(own), ...(own.carried.length ? [`git ignores ${named(own.carried)}`] : [])];
 }

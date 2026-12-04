@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { shellQuote } from './ai.ts';
-import type { MoveDeps } from './move.ts';
+import { type MoveDeps, tilde } from './move.ts';
 
 /**
  * What is a project's own, not its repo's — commits no remote branch has, stashes, uncommitted and
@@ -121,7 +121,23 @@ export function ownOf(repo: string, deps: MoveDeps): Own {
     else own[m[1] as 'uncommitted' | 'stashes'] = Number(v) || 0;
   }
   if (!ran || ran.status !== 0) own.commits = null;
-  return own;
+  return outermost(own);
+}
+
+/**
+ * git lists a folder all of whose files it ignores and, with it, each ignored entry inside (git 2.56:
+ * `.claude/`, `.claude/memory/`, `.claude/settings.local.json`), and `cp -pR` of the folder inside its copy put
+ * `.claude/memory/memory/` there (infra-hq `shelve-own-nested-entries`, 2026-12-04). An entry inside a carried
+ * folder goes with it; a skipped one inside a skipped folder is named by it; a carried one inside a skipped
+ * folder stays — nothing else copies it.
+ */
+function outermost(own: Own): Own {
+  const inside = (e: string, folders: string[]) => folders.some((f) => e.startsWith(`${f}/`));
+  return {
+    ...own,
+    carried: own.carried.filter((e) => !inside(e, own.carried)),
+    skipped: own.skipped.filter((e) => !inside(e, own.carried) && !inside(e, own.skipped)),
+  };
 }
 
 /** A new set's folder in `<place>.own/`: `<date> <kind>`, then ` 2`, ` 3` on the same day. */
@@ -248,7 +264,12 @@ export function keepOwn(repo: string, today: string, deps: MoveDeps): { ok: bool
   const set = newSet(repo, 'shelve', today);
   const stays = (why: string) => {
     dropSet(set);
-    return { ok: false, lines: [`✗ ${why} — its own stays inside the clone, as it was`] };
+    return {
+      ok: false,
+      lines: [
+        `✗ ${why} — its own stays inside the clone, as it was; once that is fixed, vdx shelve ${shellQuote(tilde(repo, deps.home))} puts it beside`,
+      ],
+    };
   };
   const branch = git(['symbolic-ref', '-q', '--short', 'HEAD']);
   const head = git(['rev-parse', 'HEAD']);

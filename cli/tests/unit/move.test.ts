@@ -14,6 +14,7 @@ import {
   type MoveDeps,
   zoxideScript,
 } from '../../src/move.ts';
+import { ownOf } from '../../src/own.ts';
 import { deskLinkNotes, runShelve, runTake } from '../../src/shelf.ts';
 
 // `vdx move`: two machines are two homes here — "m3" is reached by a fake ssh that runs
@@ -648,8 +649,8 @@ describe('vdx take and vdx shelve', () => {
     withServer();
     expect(shelve([projDir(here)])).toBe(EXIT_MOVED);
     for (const home of [here, m3]) expect(fs.existsSync(path.join(onShelf(home), 'README.md'))).toBe(true);
-    expect(shelve([onShelf(here)])).toBe(EXIT_USAGE);
-    expect(logs.join('\n')).toContain('is on the shelf already');
+    expect(shelve([onShelf(here)])).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain('is on the shelf already, nothing of its own — nothing to do');
   });
 
   it('shelve refuses a project without origin, and a place a clone of it holds', () => {
@@ -763,6 +764,86 @@ describe('vdx take and vdx shelve', () => {
     expect(shelve([root])).toBe(EXIT_MOVED);
     expect(fs.existsSync(`${onShelf(here)}.own`)).toBe(false);
     expect(logs.join('\n')).toContain('nothing of its own');
+  });
+
+  /** The project, all of it committed and on its server: nothing of its own. */
+  const allOnServer = () => {
+    withServer();
+    const root = projDir(here);
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'all of it');
+    git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
+    git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
+    return root;
+  };
+
+  it('ownOf: an entry inside a folder of the list goes with the folder', () => {
+    // As git 2.56 lists developer-portal-directus (infra-hq shelve-own-nested-entries, 2026-12-04).
+    const stdout = [
+      'commits 0',
+      'uncommitted 0',
+      'stashes 0',
+      'carried .claude',
+      'carried .claude/memory',
+      'carried .claude/settings.local.json',
+      'carried .claude-old',
+      'skipped .claude/cache',
+      'skipped node_modules',
+      'skipped node_modules/.cache',
+      'carried node_modules/keep.txt',
+    ].join('\n');
+    const own = ownOf('/x', { sh: () => ({ status: 0, stdout }) } as unknown as MoveDeps);
+    expect(own.carried).toEqual(['.claude', '.claude-old', 'node_modules/keep.txt']);
+    expect(own.skipped).toEqual(['node_modules']);
+  });
+
+  it('shelve: a folder git ignores whole goes beside the clone once, with what git lists inside it', () => {
+    const root = allOnServer();
+    // Nothing of .claude/ under git, as in developer-portal-directus: git lists the folder and what is inside.
+    git(root, 'rm', '-r', '-q', '--cached', '.claude');
+    fs.rmSync(path.join(root, '.claude'), { recursive: true });
+    write(path.join(root, '.gitignore'), '/.claude/memory/\n**/.claude/settings.local.json\n');
+    git(root, 'add', '.gitignore');
+    git(root, 'commit', '-q', '-m', 'ignore');
+    git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
+    git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
+    write(path.join(root, '.claude', 'memory', 'MEMORY.md'), '- note\n');
+    write(path.join(root, '.claude', 'settings.local.json'), '{}\n');
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    const set = `${onShelf(here)}.own/2026-10-27 shelve`;
+    expect(json(path.join(set, 'state.json'))['files']).toEqual(['.claude']);
+    expect(fs.readFileSync(path.join(set, 'files', '.claude', 'memory', 'MEMORY.md'), 'utf8')).toBe('- note\n');
+    expect(fs.existsSync(path.join(set, 'files', '.claude', 'memory', 'memory'))).toBe(false);
+    expect(fs.existsSync(path.join(onShelf(here), '.claude'))).toBe(false);
+    expect(take({ sources: [onShelf(here)], group: undefined })).toBe(EXIT_MOVED);
+    const back = path.join(desk(here), 'proj');
+    expect(fs.readFileSync(path.join(back, '.claude', 'memory', 'MEMORY.md'), 'utf8')).toBe('- note\n');
+    expect(fs.readFileSync(path.join(back, '.claude', 'settings.local.json'), 'utf8')).toBe('{}\n');
+  });
+
+  it('shelve of a clone on the shelf with its own inside: it goes beside the clone, nothing moves', () => {
+    const root = allOnServer();
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    const clone = onShelf(here);
+    write(path.join(clone, 'draft.txt'), 'on the shelf\n');
+    logs = [];
+    expect(shelve([clone], true)).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain(
+      '~/Working/repos/example.com/grp/proj is on the shelf already — ⚠ its own: 1 uncommitted — beside it in proj.own/2026-10-27 shelve/',
+    );
+    expect(logs.join('\n')).toContain('dry run: nothing changed');
+    expect(fs.existsSync(path.join(clone, 'draft.txt'))).toBe(true);
+    logs = [];
+    expect(shelve([clone])).toBe(EXIT_MOVED);
+    expect(fs.existsSync(path.join(clone, 'draft.txt'))).toBe(false);
+    expect(sh(clone, 'git status --porcelain')).toBe('');
+    expect(fs.existsSync(`${clone}.own/2026-10-27 shelve/work.bundle`)).toBe(true);
+    expect(logs.join('\n')).not.toContain('vdx shelve —');
+    logs = [];
+    expect(shelve([clone])).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain('is on the shelf already, nothing of its own — nothing to do');
+    expect(take({ sources: [clone], group: undefined })).toBe(EXIT_MOVED);
+    expect(fs.readFileSync(path.join(desk(here), 'proj', 'draft.txt'), 'utf8')).toBe('on the shelf\n');
   });
 
   it('shelve without a server branch: its own stays inside the clone, untouched, and is named', () => {

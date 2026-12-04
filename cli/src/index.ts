@@ -619,7 +619,9 @@ commits no remote branch has, stashes, uncommitted and untracked files (git stas
 files git ignores that Syncthing carries (.env, an ignored .claude/memory/) — goes beside
 the clone into <place>.own/<date> shelve/ (work.bundle, files/, state.json, README), and
 only once all of it is read back the clone goes onto its server branch, clean. The next
-vdx take brings it back. The memory path is left as it is; that take sets it.
+vdx take brings it back. The memory path is left as it is; that take sets it. A clone
+already on the shelf with its own inside (a shelve that stopped half-way, work done on
+the shelf) gets the same, and nothing moves; with nothing of its own — nothing to do.
 
   --dry-run     print the plan; change nothing
 
