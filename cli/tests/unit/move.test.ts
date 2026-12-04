@@ -856,6 +856,48 @@ describe('vdx take and vdx shelve', () => {
     expect(fs.readFileSync(path.join(back, '.claude', 'settings.local.json'), 'utf8')).toBe('{}\n');
   });
 
+  it('shelve and take carry a link to nowhere as a link: inside an ignored folder, and one already in place', () => {
+    const root = allOnServer();
+    // As trading-tools-bookmap (infra-hq shelve-own-broken-link): a local package whose target is not on this machine.
+    git(root, 'rm', '-r', '-q', '--cached', 'node_modules');
+    write(path.join(root, '.gitignore'), 'node_modules/\ncurrent\n');
+    git(root, 'add', '.gitignore');
+    git(root, 'commit', '-q', '-m', 'ignore');
+    git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
+    git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
+    fs.symlinkSync('../../lft-bookmap-client', path.join(root, 'node_modules', 'lft-bookmap-client'));
+    fs.symlinkSync('/nowhere/current', path.join(root, 'current'));
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    const files = `${onShelf(here)}.own/2026-10-27 shelve/files`;
+    expect(fs.readlinkSync(path.join(files, 'node_modules', 'lft-bookmap-client'))).toBe('../../lft-bookmap-client');
+    expect(fs.readlinkSync(path.join(files, 'current'))).toBe('/nowhere/current');
+    // Syncthing brought the link back into the clone before the take: the same link — back, not a conflict.
+    fs.symlinkSync('/nowhere/current', path.join(onShelf(here), 'current'));
+    logs = [];
+    expect(take({ sources: [onShelf(here)], group: undefined })).toBe(EXIT_MOVED);
+    const back = path.join(desk(here), 'proj');
+    expect(fs.readlinkSync(path.join(back, 'node_modules', 'lft-bookmap-client'))).toBe('../../lft-bookmap-client');
+    expect(fs.readlinkSync(path.join(back, 'current'))).toBe('/nowhere/current');
+    expect(logs.join('\n')).toContain('✓ 2026-10-27 shelve: its own is back in the project');
+  });
+
+  it('take: a link to elsewhere already in place stays, and the set keeps its own link, named', () => {
+    const root = allOnServer();
+    write(path.join(root, '.gitignore'), 'current\n');
+    git(root, 'add', '.gitignore');
+    git(root, 'commit', '-q', '-m', 'ignore');
+    git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
+    git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
+    fs.symlinkSync('/nowhere/current', path.join(root, 'current'));
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    fs.symlinkSync('/nowhere/other', path.join(onShelf(here), 'current'));
+    logs = [];
+    expect(take({ sources: [onShelf(here)], group: undefined })).toBe(EXIT_FAILED);
+    expect(fs.readlinkSync(path.join(desk(here), 'proj', 'current'))).toBe('/nowhere/other');
+    expect(fs.readlinkSync(`${onShelf(here)}.own/2026-10-27 shelve/files/current`)).toBe('/nowhere/current');
+    expect(logs.join('\n')).toContain('✗ 2026-10-27 shelve: not back — current;');
+  });
+
   it('shelve of a clone on the shelf with its own inside: it goes beside the clone, nothing moves', () => {
     const root = allOnServer();
     expect(shelve([root])).toBe(EXIT_MOVED);

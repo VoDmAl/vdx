@@ -148,13 +148,30 @@ function newSet(place: string, kind: OwnState['kind'], today: string): string {
   return dir;
 }
 
+/**
+ * `diff -rq` that reads a link as a link: `cp -pR` copies a link as a link, and a link whose target is not on this
+ * machine (`node_modules/<local package>`) is no error (infra-hq `shelve-own-broken-link`, 2026-12-04). GNU and
+ * Apple diff both take the flag.
+ */
+const same = (a: string, b: string) => `diff -rq --no-dereference ${shellQuote(a)} ${shellQuote(b)} >/dev/null`;
+
+/** Whether anything is at `p`, a link to nowhere included (`fs.existsSync` follows the link). */
+function present(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Copies the entries (files or folders, relative to `repo`) into `<set>/files/`, and reads them back. */
 function copyFiles(repo: string, entries: string[], set: string, sh: Sh): string | null {
   for (const e of entries) {
     const from = path.join(repo, e);
     const to = path.join(set, 'files', e);
     const ran = sh(
-      `mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(to)} && diff -rq ${shellQuote(from)} ${shellQuote(to)} >/dev/null`,
+      `mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(to)} && ${same(from, to)}`,
     );
     if (!ran || ran.status !== 0) return `${e} did not copy`;
   }
@@ -466,8 +483,8 @@ export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: b
       }
       const from = path.join(set, 'files', e);
       const to = path.join(repo, e);
-      const ran = fs.existsSync(to)
-        ? deps.sh(`diff -rq ${shellQuote(from)} ${shellQuote(to)} >/dev/null`)
+      const ran = present(to)
+        ? deps.sh(same(from, to))
         : deps.sh(`mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(to)}`);
       if (!ran || ran.status !== 0) left.push(e);
     }

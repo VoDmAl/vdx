@@ -999,12 +999,12 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 которых у проекта нет, падает без правки. (2) Холостой прогон: строка «second clone … nothing of its own»
 (`cli/src/shelf.ts:246`) называет и то, что придётся перенести. Перенести или отказать — решение основной сессии.
 Итог — `reply` на письмо: версия; правка может ехать в том же выпуске, что и Sidetrack #10 (0.81, ещё не вышел).
-**Status:** open — 2026-12-04: перенос, не отказ (DL #30); `missingRefs`/`keepRefs` в `shelf.ts`, тест «второй клон с
+**Status:** done — 2026-12-04: перенос, не отказ (DL #30); `missingRefs`/`keepRefs` в `shelf.ts`, тест «второй клон с
 удалённой веткой и тегом» падает без проверки; 973 теста. Холостой `take` рабочим CLI по 121 проекту `~/AI Projects` с
 `origin`: 13 вторых клонов без своего, у 6 — ветки и теги, которых нет в проекте (`ai/avatar_test`, `blueprints/avatar`,
 `WT/kratos-admin`, `options-maker/smart-delta-front`, `global_auth/ga-developer-portal`, `QA/global_auth_tests`); ручная
-сверка `kratos-admin` — `origin/develop` клона (`76fc41b`) не достижим из ссылок проекта. Осталось: выпуск 0.82, станции,
-`reply`.
+сверка `kratos-admin` — `origin/develop` клона (`76fc41b`) не достижим из ссылок проекта. Выпуск 0.82.0 (`7aa34c5`), m3
+и lft — 0.82.0, выпущенным на m3 — та же строка у `kratos-admin`; `reply` — `take-second-clone-refs-outcome`.
 
 ### #13. `vdx shelve`: «node_modules did not copy» — в игнорируемом битая ссылка, `diff -rq` идёт по ссылкам
 
@@ -1025,7 +1025,10 @@ not copy — its own stays inside the clone, as it was`. Перенос на m3 
 и `cp -pR` пишет поверх неё — проверить тем же тестом. Тест — игнорируемая папка с битой ссылкой внутри: `shelve` даёт
 код 0 и ссылку в `.own/…/files/`, `take` возвращает; падает без флага. Итог — `reply` на письмо infra-hq: версия; они
 повторят `vdx shelve /Volumes/Working/repos/github.com/LimeFinTech/trading-tools-bookmap`, как называет строка `✗`.
-**Status:** open
+**Status:** open — 2026-12-04: `same()` — `diff -rq --no-dereference` в `copyFiles` и `restoreOwn`, `present()` (`lstat`)
+вместо `fs.existsSync` у возврата. Два теста в `move.test.ts`: битая ссылка в игнорируемой папке и наверху — без флага
+`shelve` даёт код 4, как у bookmap; ссылка на другое уже на месте — без `lstat` `take` молча пишет поверх (код 0), с ним —
+остаётся, названа, набор цел. 975 тестов. Осталось: выпуск 0.82.1 (0.82.0 вышел до письма), станции, `reply`.
 
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
@@ -1374,13 +1377,15 @@ not copy — its own stays inside the clone, as it was`. Перенос на m3 
 - [ ] Sidetrack #11: `ownOf` отличает «Syncthing игнорирует» от «ещё не просканировал» — пустая запись `debug file` на
       полке и столе; `node_modules` не уходит в `.own/` — when: после волны 2 infra-hq или по слову владельца, срока
       нет; check: `vdx shelve <клон на полке с node_modules> --dry-run` не называет `node_modules` своим
-- [ ] Sidetrack #12: `take` второго клона — его удалённые ветки, теги и локальные ветки сверить с проектом, чего нет —
+- [x] Sidetrack #12: `take` второго клона — его удалённые ветки, теги и локальные ветки сверить с проектом, чего нет —
       `git fetch` в проект под своё пространство имён или отказ с перечнем; то же в `--dry-run`; тест; выпуск;
       `reply` на письмо infra-hq `take-second-clone-refs` с версией — волна 2 infra-hq двойные клоны без неё не
-      трогает (due: 2026-12-05)
+      трогает (due: 2026-12-05) — 2026-12-04: перенос (DL #30), `a6a0ede`, выпуск 0.82.0 (`7aa34c5`), m3 и lft — 0.82.0;
+      `reply` — `infra-hq/take-second-clone-refs-outcome`; мяч — infra-hq
 - [ ] Sidetrack #13: `diff -rq --no-dereference` в `copyFiles` и `restoreOwn` (`cli/src/own.ts:157`, `:470`); тест —
       игнорируемая папка с битой ссылкой; выпуск; `reply` на письмо infra-hq `shelve-own-broken-link` с версией —
-      волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05)
+      волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05) — 2026-12-04: код и тесты,
+      осталось — выпуск 0.82.1 (0.82.0 вышел раньше), станции, `reply`
 
 ## References
 
