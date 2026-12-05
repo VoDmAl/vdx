@@ -858,7 +858,7 @@ export function carryOut(
       for (const c of p.cwds.filter((x) => x.project === i && !ofAgent(x.pid) && !agentParents.has(x.pid))) {
         const shell = c.command.replace(/^-/, '');
         if (SHELLS.has(shell)) shells.set(shell, (shells.get(shell) ?? 0) + 1);
-        else if (p.otherVolume.has(i) && movers.includes(m))
+        else if (p.otherVolume.has(i) && movers.includes(m) && !mv.drop)
           refusals.push(
             `${c.command} (pid ${c.pid}) on ${m.label} works in ${mv.name}, and mv to another volume takes the files from under it — stop it first`,
           );
@@ -868,7 +868,7 @@ export function carryOut(
       if (named.length)
         lines[i]!.push(`working in it on ${m.label}: ${named.join(', ')} — they go on in the new place`);
     }
-    for (const m of movers)
+    for (const m of mv.drop ? [] : movers)
       if (probes.get(m)!.otherVolume.has(i))
         lines[i]!.push(`another volume on ${m.label}: mv copies, then deletes — slow, and not undone halfway`);
   });
@@ -905,7 +905,7 @@ export function carryOut(
     );
     const on = machines.filter((m) => probes.get(m)!.old.has(i)).map((m) => m.label);
     log(`    folder on: ${on.length ? on.join(', ') : '—'}`);
-    if (!mv.stay) log(`    Syncthing: ${describeSyncthing(plan, i, probes)}`);
+    if (!mv.stay) log(`    Syncthing: ${describeSyncthing(plan, i, probes, mv.drop === true)}`);
     for (const l of describeShelf(mv, i, machines, probes, home)) log(`    ${l}`);
     for (const n of mv.notes ?? []) log(`    ${n}`);
     if (plan.pause.size)
@@ -1499,12 +1499,13 @@ function planChosen(
 }
 
 /** `within AI Projects`, `from A to B`, `out of A`, `into B`, `not in Syncthing`. */
-function describeSyncthing(plan: ProjectPlan, i: number, probes: Map<Machine, Probe>): string {
+function describeSyncthing(plan: ProjectPlan, i: number, probes: Map<Machine, Probe>, drop = false): string {
   const movers = plan.chosen.flatMap((c) => c.mvOn);
   const pick = (k: 'from' | 'to') =>
     [...new Set(movers.map((m) => probes.get(m)!.sync.get(i)?.[k].folder).filter((f): f is string => !!f))].join(', ');
   const from = pick('from');
-  const to = pick('to');
+  // A folder that goes lands nowhere.
+  const to = drop ? '' : pick('to');
   if (!from && !to) return movers.every((m) => probes.get(m)!.caughtUp) ? 'not in Syncthing' : 'not known here';
   if (from && !to) return `out of ${from}`;
   if (!from && to) return `into ${to}`;

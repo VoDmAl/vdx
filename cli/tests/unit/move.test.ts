@@ -865,6 +865,7 @@ describe('vdx take and vdx shelve', () => {
       /second checkout: a clone of it holds its place ~\/Working\/repos\/example\.com\/grp\/proj on the shelf — it goes on every machine that has it; ⚠ what the clone lacks goes first — into the clone under refs\/vdx-second-clone\/2026-10-27\/proj\/: \d+ uncommitted \(the index too\); files git ignores, which Syncthing carries, beside the clone into proj\.own\/2026-10-27 second checkout proj\/: .*vendor.*; what lies in its \.git and is not git's own, into proj\.own\/2026-10-27 second checkout proj\/git\/: shelf-was-x\.patch/,
     );
     expect(out).not.toContain('paused while it moves: repos');
+    expect(out).toContain('Syncthing: out of AI Projects');
     expect(fs.existsSync(root)).toBe(true);
 
     logs = [];
