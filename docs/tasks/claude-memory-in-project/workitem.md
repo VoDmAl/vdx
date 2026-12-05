@@ -1187,6 +1187,62 @@ infra-hq делает `vdx shelve` второго сам.
 и `keepSecondCheckout` в `own.ts`; ссылки на старом месте нет (в письме — была, причина — DL #33). Открыто: выпуск 0.83.0,
 `reply` infra-hq — версия и что ссылки нет; потом их `vdx shelve` `finra-compliance-lifesaver`.
 
+### #16. `vdx take` основного проекта с worktree: каждый worktree ставит ссылку полки на одно и то же место
+
+**Возникло в:** письмо infra-hq `vdx/take-worktrees-one-shelf-link` (2026-12-05 18:24Z, **ждёт**: перенос `limeflow` с
+шестью worktree, волна 3 — кристалл infra-hq `projects-to-desk-and-shelf`, их DL #30).
+**Описание:** 05.12 13:30 EST, m3, 0.83.0, `cd ~/AI\ Projects && vdx take limeflow limeflow-967 limeflow-898
+limeflow-metabase limeflow-unleash-https limeflow-967-invites limeflow-967-default --dry-run`: у всех семи строка
+`shelf: link /Volumes/Working/repos/gitlab.finam.ru/space/limeflow → ../../../desk/<своё имя>`, на месте клона нет.
+Запуск infra-hq не делала: ссылка досталась бы последнему, или команда встала бы посреди переноса на занятом месте.
+Сверено по коду (сессия intercom 2026-12-05): `takeLink` (`cli/src/shelf.ts`) берёт место по origin проекта, а
+`projectOrigin` читает origin и у worktree (`git config` — общий с основным); занятость места — только `lstat` диска,
+другие проекты той же команды не учтены. Связь worktree с основным `vdx move` уже знает (`worktreeGroups`, `move.ts`).
+Что нужно (письмо): (1) ссылку полки получает только основной проект (`.git` — каталог), worktree — нет; тест — `take`
+проекта с двумя worktree одной командой: на полке одна ссылка — на основной, worktree на столе, `git worktree list` в
+основном — новые пути. (2) worktree, взятый отдельно после основного: ссылка полки уже ведёт на основной — не трогать.
+Итог — `reply` на письмо infra-hq: версия; после выпуска infra-hq делает тот же `take` семи папок.
+**Status:** open — работа основной сессии, выпуском CLI; ждёт перенос `limeflow` (волна 3 infra-hq, 17–23.12)
+
+### #17. `take` не уносит из клона полки ссылку, чьё имя кончается на `/HEAD`
+
+**Возникло в:** письмо infra-hq `vdx/take-skips-any-head-ref` (2026-12-05 08:47Z) и поправка
+`vdx/take-skips-any-head-ref-correction` (14:14Z); не ждёт — до выпуска infra-hq сверяет сама и возвращает пропущенное
+из страховочной копии.
+**Описание:** 05.12 03:46 EST, m3, 0.83.0, `vdx take /Volumes/Working/desk/aitech-multi-bot` (второй клон —
+`/Volumes/Working/repos/gitlab.finam.ru/aitech/multi-bot`): `✓ multi-bot: 27 ref(s) → aitech-multi-bot under
+refs/vdx-second-clone/2026-12-05/`. Из двух `refs/shelf` клона ушла только `refs/shelf/was/2026-11-22/MERGE_HEAD`;
+`refs/shelf/was/2026-11-22/HEAD` → `a27f8816` — нет, объекта в проекте не было. Потери нет: infra-hq вернула из бандла
+`--all` клона (04.12) как `refs/vdx-second-clone/2026-12-05/shelf/was/2026-11-22/HEAD`, на m3. Причина (сверено по коду,
+сессия intercom 2026-12-05): `missingRefs` (`cli/src/shelf.ts`), `case` — `(*/HEAD|refs/stash) ;;`: шаблон для `HEAD`
+remote ловит любое пространство. Та же оговорка — в DL #32 («все ссылки, кроме `refs/stash` и `*/HEAD`»): правка DL
+вместе с кодом. Затронуты (поправка, пересчёт 05.12 09:20): из 22 клонов `shelf-unstick.sh` nas-info 22.11 на полке
+ещё 19, у каждого одна `refs/shelf/was/2026-11-22/HEAD`; заменены 3 (`finamtrade-modules`, `ktalk-summary`, `multi-bot`).
+Что нужно (письмо): пропускать только `refs/remotes/*/HEAD`; тест — второй клон со ссылкой `refs/shelf/was/x/HEAD` на
+коммит, которого нет в проекте: после `take` она в `refs/vdx-second-clone/<дата>/shelf/was/x/HEAD`.
+Итог — `reply` на `take-skips-any-head-ref`: версия.
+**Status:** open — работа основной сессии, выпуском CLI; срока нет
+
+### #18. После шагов одной машины (`keepOwn`, сброс клона, путь памяти) Syncthing без слежения не видит записанного
+
+**Возникло в:** письмо infra-hq `vdx/settle-after-own-unscanned` (2026-12-05 05:30Z, продолжение
+`move-syncthing-divergence`, Sidetrack #14); не срочно — infra-hq сама сканирует место, `.own` и старое место на обеих
+машинах перед своей сверкой (`wave-run.sh`, `stscan.sh`).
+**Описание** (по письму): 0.83.0 первый прогон — 05.12 00:17 EST `take`+`shelve` `PhpstormProjects/mt5.lime.co`, код 0,
+новых копий конфликтов на m3 и lft — 0. После: у папки Syncthing `repos` на m3 слежение выключено, пересчёт раз в сутки
+(`fswatcher-enabled` — `false`, `rescan-intervals` — `86400`; на lft — `true`, `3600`). `keepOwn` на m3 пишет
+`mt5.lime.co.own/2026-12-05 shelve/` и сбрасывает клон после последнего схода (DL #31: сход — до `finish`, после — нет):
+через 8 мин `syncthing cli debug file` того `state.json` на m3 — пустая запись, на lft `.own` нет, а
+`syncthing-caught-up` по клону — 0 на обеих. После `POST /rest/db/scan?folder=…&sub=<путь>` на m3 `.own` за минуту
+доехал до lft; так же лежали 28 папок `.own` второй волны. 04.12 — запись в базе m3 о файле, которого на диске уже нет
+(`.git/index.sync-conflict-…` клона `mt5`), держала lft «в пути» больше часа, холостой 0.83.0 отказывал кодом 3;
+снял скан пути на m3. Ср. попутное в Sidetrack #14: новую папку на столе Syncthing m3 не видел ~3 мин и при наблюдателе.
+Что нужно (письмо): после шагов одной машины — скан тронутых путей (клон, `<место>.own/`, `.claude/`) на этой машине
+и сход по ним, прежде чем команда скажет «готово». Тест — полка без слежения, `shelve` со своим: после выхода `.own`
+есть в базе Syncthing этой машины и на второй. Включить слежение на полке m3 — вопрос nas-info, не vdx.
+Итог — `reply` на письмо infra-hq: версия.
+**Status:** open — работа основной сессии, выпуском CLI; срока нет
+
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
       `reply` nas-info (`vdx-move-zoxide-paths-outcome`) с версией
@@ -1575,6 +1631,14 @@ infra-hq делает `vdx shelve` второго сам.
       idle с 22:37; увидел после `POST /rest/db/scan`; lft получил за секунды. Причина не выяснена; vdx 0.83.0 сканирует
       сам и от этого не зависит, но `syncthing-caught-up` и всё, что ждёт наблюдателя, — зависят — when: следующая
       сессия vdx; check: `/vdm:intercom sent` — письмо nas-info ушло
+- [ ] Sidetrack #16: `take` — ссылку полки ставит только основной проект, worktree (в той же команде или позже) её не
+      трогает; тест на два worktree; выпуск; `reply` на письмо infra-hq `take-worktrees-one-shelf-link` с версией — ждёт
+      перенос `limeflow`, волна 3 infra-hq 17–23.12 (due: 2026-12-17)
+- [ ] Sidetrack #17: `missingRefs` пропускает только `refs/remotes/*/HEAD` (и `refs/stash`); тест `refs/shelf/was/x/HEAD`;
+      правка DL #32; выпуск; `reply` на письмо infra-hq `take-skips-any-head-ref` с версией
+- [ ] Sidetrack #18: после шагов одной машины — скан тронутых путей (клон, `.own/`, `.claude/`) и сход, потом «готово»;
+      тест — полка без слежения; выпуск; `reply` на письмо infra-hq `settle-after-own-unscanned` с версией. Попутно в бриф
+      nas-info выше: у `repos` на m3 слежение выключено, пересчёт раз в сутки (по письму infra-hq 05.12)
 
 ## References
 
