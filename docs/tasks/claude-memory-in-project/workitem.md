@@ -1008,7 +1008,8 @@ git в `✗`. 0.81–0.82.1 #9 не чинят; infra-hq этого в пись�
 каждом `shelve` со своим.
 
 2026-12-04 (сессия intercom): п. 3 — частный случай Sidetrack #14 (письмо infra-hq `move-syncthing-divergence`: после
-волн 1–2 копии на m3 и lft разошлись, переносы остановлены); одна правка закрывает оба.
+волн 1–2 копии на m3 и lft разошлись, переносы остановлены); одна правка закрывает оба. 2026-12-04: п. 3 — в 0.83.0
+(`keepOwn` после схода Syncthing, DL #31); пп. 1, 2, 4 открыты.
 
 **Status:** open
 
@@ -1155,7 +1156,7 @@ lft — 0.82.1. На настоящем `node_modules` bookmap (m3, копия �
 разбор — на одной машине после `syncthing-caught-up` на обеих; клонам с копиями в `objects/pack` — `git fsck` на обеих.
 Итог — `reply` на письмо infra-hq: версия.
 
-**Status:** open — 2026-12-04: код и тесты (DL #31, #32): `settle.ts` — сход Syncthing до вопросов, после подготовки
+**Status:** done — 2026-12-04: выпуск 0.83.0 (`dca3176`, тег `v0.83.0`), m3 и lft — 0.83.0; `reply` — `move-syncthing-divergence-outcome` (совет: несколько проектов одной командой, первая — одним проектом с проверкой копий). Ход: код и тесты (DL #31, #32): `settle.ts` — сход Syncthing до вопросов, после подготовки
 и после паузы до шагов этой машины; `missingRefs` — все пространства, верх `.git` второго клона — в `git/` набора.
 Модель — два Syncthing на m3 (S1b: 6 копий, S2b: ноль). Живой сход `~/AI Projects/vdx/docs` на m3 и lft — скан на
 обеих HTTP 200, сошлось за 6,6 с. Живой `vdx move` пробы на столе из исходников (`f09df58`, 2026-12-04 23:10): пауза
@@ -1182,7 +1183,7 @@ checkout с файлом в индексе и игнорируемым `vendor`,
 выберет Sidetrack #14. Ход или отказ с другим путём — решение основной сессии. Итог — `reply` на письмо: версия; потом
 infra-hq делает `vdx shelve` второго сам.
 
-**Status:** open — 2026-12-04: код и тесты (DL #33): `secondCheckout` в `shelf.ts`, `drop` в `carryOut`, `stashAside`
+**Status:** done — 2026-12-04: выпуск 0.83.0 (`dca3176`), на выпущенном m3 и lft `shelve finra-compliance-lifesaver --dry-run` — одна строка второго checkout; `reply` — `shelve-second-clone-place-taken-outcome`, мяч — infra-hq (волна 4). Ход: код и тесты (DL #33): `secondCheckout` в `shelf.ts`, `drop` в `carryOut`, `stashAside`
 и `keepSecondCheckout` в `own.ts`; ссылки на старом месте нет (в письме — была, причина — DL #33). Открыто: выпуск 0.83.0,
 `reply` infra-hq — версия и что ссылки нет; потом их `vdx shelve` `finra-compliance-lifesaver`.
 
@@ -1547,23 +1548,25 @@ infra-hq делает `vdx shelve` второго сам.
       волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05) — 2026-12-04: код и тесты,
       выпуск 0.82.1 (`1ad0634`; 0.82.0 вышел раньше), m3 и lft — 0.82.1; `reply` —
       `infra-hq/shelve-own-broken-link-outcome`; мяч — infra-hq (bookmap, волна 2)
-- [ ] см. Sidetrack #14 — перенос: копии на машинах одинаковы до снятия паузы (git и правки файлов — до паузы с
+- [x] см. Sidetrack #14 — перенос: копии на машинах одинаковы до снятия паузы (git и правки файлов — до паузы с
       ожиданием `syncthing-caught-up` на всех машинах, или после него), закрывает и п. 3 Sidetrack #9; `take` — все
       пространства ссылок и неизвестные git файлы `.git` клона полки; тесты из письма; выпуск; `reply` на письмо
       infra-hq `move-syncthing-divergence` с версией — стоят волна 2b, `aitech-multi-bot` и волна 3 infra-hq
-      17–23.12 (due: 2026-12-17) — 2026-12-04: код, тесты, документы (DL #31, #32); осталось — выпуск 0.83.0 и `reply`
-- [ ] Выпуск 0.83.0 (minor) — Sidetracks #14, #15: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish
+      17–23.12 (due: 2026-12-17) — 2026-12-04: выпуск 0.83.0 (`dca3176`), `reply` — `move-syncthing-divergence-outcome`
+- [x] Выпуск 0.83.0 (minor) — Sidetracks #14, #15: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish
       minor` владельцу (в своём терминале), потом m3 и lft — `npm update -g --prefer-online @vodmal/vdx-cli`, по одной;
       HANDOFF — строка CLI — when: коммит в `main` после CI; check: `npm view @vodmal/vdx-cli version` — 0.83.0,
-      `vdx --version` на m3 и `ssh lft vdx --version`
-- [ ] `reply` infra-hq на `move-syncthing-divergence` и `shelve-second-clone-place-taken` — версия; первое — и что
+      `vdx --version` на m3 и `ssh lft vdx --version` — 2026-12-04: владелец, `dca3176`, тег `v0.83.0`; lft, потом m3 —
+      0.83.0; HANDOFF — строка CLI
+- [x] `reply` infra-hq на `move-syncthing-divergence` и `shelve-second-clone-place-taken` — версия; первое — и что
       несколько проектов одной командой ждут полного скана один раз, разбор 112 — их ходом (наше письмо
       `move-syncthing-divergence-cleanup-note`); второе — ссылки на старом месте нет, почему — when: 0.83.0 на m3 и lft;
-      check: `/vdm:intercom sent` — оба письма ушли
-- [ ] см. Sidetrack #15 — `shelve` второго checkout при занятом месте: ссылки — в `refs/vdx-second-clone/`, своё — в
+      check: `/vdm:intercom sent` — оба письма ушли — 2026-12-04: `move-syncthing-divergence-outcome`,
+      `shelve-second-clone-place-taken-outcome`; сессия `infra-hq-21` разбужена указателем
+- [x] см. Sidetrack #15 — `shelve` второго checkout при занятом месте: ссылки — в `refs/vdx-second-clone/`, своё — в
       `.own/`, на старом месте — ссылка; тест; выпуск; `reply` на письмо infra-hq `shelve-second-clone-place-taken` с
       версией — ждёт волна 4 infra-hq, после 15.01.2027 (due: 2027-01-15) — 2026-12-04: код, тесты, документы (DL #33);
-      осталось — выпуск 0.83.0 и `reply`
+      выпуск 0.83.0, `reply` — `shelve-second-clone-place-taken-outcome`
 
 ## References
 
