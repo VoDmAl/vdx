@@ -32,7 +32,7 @@ export interface Own {
 
 /** What a set beside the clone holds, in its `state.json`. */
 interface OwnState {
-  kind: 'shelve' | 'second clone';
+  kind: 'shelve' | 'second clone' | 'second checkout';
   date: string;
   /** Where the project was when the set was made. */
   from: string;
@@ -49,9 +49,89 @@ interface OwnState {
   detached: boolean;
   files: string[];
   skipped: string[];
+  /** Entries at the top of the clone's `.git` that are not git's own, copied into `<set>/git/` (DL #32). */
+  git?: string[];
+  /** A second checkout's: where its refs went in the clone on the shelf (`refs/vdx-second-clone/<date>/<name>`). */
+  refs?: string;
 }
 
 type Sh = MoveDeps['sh'];
+
+/**
+ * What git itself keeps at the top of a `.git` folder (gitrepository-layout, and the files of an operation under
+ * way). Anything else there is somebody's: `shelf-was-<date>.patch` of nas-info's unstick, a Syncthing conflict copy,
+ * an editor's file (claude-memory-in-project DL #32; the shelf of m3, 512 clones, 2026-12-04).
+ */
+const GIT_OWN = new Set([
+  'objects',
+  'refs',
+  'packed-refs',
+  'HEAD',
+  'config',
+  'config.worktree',
+  'branches',
+  'description',
+  'hooks',
+  'index',
+  'info',
+  'remotes',
+  'logs',
+  'shallow',
+  'commondir',
+  'modules',
+  'worktrees',
+  'lfs',
+  'rr-cache',
+  'sequencer',
+  'rebase-merge',
+  'rebase-apply',
+  'FETCH_HEAD',
+  'ORIG_HEAD',
+  'MERGE_HEAD',
+  'MERGE_MSG',
+  'MERGE_MODE',
+  'MERGE_RR',
+  'AUTO_MERGE',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'REBASE_HEAD',
+  'BISECT_LOG',
+  'BISECT_START',
+  'BISECT_TERMS',
+  'BISECT_EXPECTED_REV',
+  'BISECT_ANCESTORS_OK',
+  'BISECT_NAMES',
+  'BISECT_RUN',
+  'BISECT_HEAD',
+  'COMMIT_EDITMSG',
+  'TAG_EDITMSG',
+  'SQUASH_MSG',
+  'NOTES_EDITMSG',
+  'NOTES_MERGE_PARTIAL',
+  'NOTES_MERGE_REF',
+  'NOTES_MERGE_WORKTREE',
+  'EDIT_DESCRIPTION',
+  'gc.log',
+  'gc.pid',
+  'fsmonitor--daemon',
+  'fsmonitor--daemon.ipc',
+  'gitk.cache',
+]);
+
+/** The entries at the top of `<repo>/.git` that are not git's own; stale locks and gitstatus' temporary files are. */
+export function unknownGitEntries(repo: string): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(repo, '.git'));
+  } catch {
+    return [];
+  }
+  return names
+    .filter(
+      (n) => !GIT_OWN.has(n) && !n.startsWith('sharedindex.') && !n.endsWith('.lock') && !n.startsWith('.gitstatus.'),
+    )
+    .sort();
+}
 
 /**
  * git in the repository, each argument quoted — branch names, shas and messages come from the repository and from
@@ -141,8 +221,8 @@ function outermost(own: Own): Own {
 }
 
 /** A new set's folder in `<place>.own/`: `<date> <kind>`, then ` 2`, ` 3` on the same day. */
-function newSet(place: string, kind: OwnState['kind'], today: string): string {
-  const base = path.join(`${place}${OWN_SUFFIX}`, `${today} ${kind}`);
+function newSet(place: string, kind: OwnState['kind'], today: string, label?: string): string {
+  const base = path.join(`${place}${OWN_SUFFIX}`, `${today} ${kind}${label ? ` ${label}` : ''}`);
   let dir = base;
   for (let n = 2; fs.existsSync(dir); n++) dir = `${base} ${n}`;
   return dir;
@@ -178,7 +258,37 @@ function copyFiles(repo: string, entries: string[], set: string, sh: Sh): string
   return null;
 }
 
+/** Copies entries at the top of `<repo>/.git` into `<set>/git/`, and reads them back. */
+function copyGit(repo: string, names: string[], set: string, sh: Sh): string | null {
+  for (const n of names) {
+    const from = path.join(repo, '.git', n);
+    const to = path.join(set, 'git', n);
+    const ran = sh(
+      `mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(to)} && ${same(from, to)}`,
+    );
+    if (!ran || ran.status !== 0) return `.git/${n} did not copy`;
+  }
+  return null;
+}
+
 function readme(state: OwnState): string {
+  if (state.kind === 'second checkout')
+    return [
+      `What was ${state.from}'s own when vdx shelve let it go (${state.date}): a second checkout of the clone beside`,
+      `this folder, whose place it would have taken. vdx take does not bring it back.`,
+      '',
+      `Its refs the clone lacked are in the clone, under ${state.refs}/: branches, tags, and its stash entries as`,
+      `vdx-own/stash/<n> (newest first; with "work": true, entry 0 is what was uncommitted, the index too).`,
+      '',
+      'By hand, in a checkout of the clone:',
+      `  git checkout -b <name> ${state.refs}/heads/<branch>                  # its branch (state.json: "branch")`,
+      `  git stash apply --index ${state.refs}/vdx-own/stash/0                # the uncommitted work`,
+      '  cp -pR <this folder>/files/. <checkout>/                            # files git ignores',
+      '',
+      ...(state.git?.length
+        ? [`git/ holds what lay at the top of its .git and is not git's own: ${state.git.join(', ')}.`, '']
+        : []),
+    ].join('\n');
   return [
     `What was ${state.from}'s own when it went onto the shelf (${state.kind}, ${state.date}) — not its repo's.`,
     'vdx take of the project brings it back and removes this folder once all of it is back.',
@@ -189,6 +299,9 @@ function readme(state: OwnState): string {
     '  git stash pop --index                                                # the uncommitted work, if "work": true',
     '  cp -pR <this folder>/files/. <project>/                              # files git ignores',
     '',
+    ...(state.git?.length
+      ? [`git/ holds what lay at the top of its .git and is not git's own: ${state.git.join(', ')}.`, '']
+      : []),
     'state.json names the branch that was checked out, the branches and stashes in the bundle, the files.',
     '',
   ].join('\n');
@@ -217,6 +330,7 @@ function writeState(set: string, state: OwnState): void {
 export function keepSecondClone(
   clone: string,
   own: Own,
+  gitExtras: string[],
   today: string,
   deps: MoveDeps,
 ): { set: string } | { error: string } {
@@ -233,6 +347,7 @@ export function keepSecondClone(
     detached: false,
     files: own.carried,
     skipped: own.skipped,
+    git: gitExtras,
   };
   try {
     writeState(set, state);
@@ -240,7 +355,93 @@ export function keepSecondClone(
     dropSet(set);
     return { error: `${set}: ${String(e)}` };
   }
-  const failed = copyFiles(clone, own.carried, set, deps.sh);
+  const failed = copyFiles(clone, own.carried, set, deps.sh) ?? copyGit(clone, gitExtras, set, deps.sh);
+  if (!failed) return { set };
+  dropSet(set);
+  return { error: failed };
+}
+
+/** What `stashAside` set aside in a repository, and how to put it back. */
+export interface Aside {
+  branch: string | null;
+  head: string | null;
+  stashes: { sha: string; message: string }[];
+  work: boolean;
+  detached: boolean;
+  undo: () => void;
+}
+
+/**
+ * `vdx shelve` of a second checkout, before the pause: its uncommitted work (untracked files and the index with it)
+ * becomes the newest stash entry; each stash entry a ref `refs/vdx-own/stash/<n>`, a detached HEAD with commits no
+ * ref has `refs/vdx-own/head` — so that every bit of it is a ref the clone on the shelf can fetch (DL #33). null —
+ * git stash failed, nothing changed.
+ */
+export function stashAside(repo: string, own: Own, today: string, deps: MoveDeps): Aside | null {
+  const git = gitIn(repo, deps.sh);
+  const branch = git(['symbolic-ref', '-q', '--short', 'HEAD']);
+  const head = git(['rev-parse', 'HEAD']);
+  let work = false;
+  if (own.uncommitted) {
+    if (!git(['stash', 'push', '--include-untracked', '-m', `vdx shelve ${today}`], false).ok) return null;
+    work = true;
+  }
+  const stashes = git(['stash', 'list', '--format=%H%x09%gs'])
+    .out.split('\n')
+    .filter(Boolean)
+    .map((l) => ({ sha: l.split('\t')[0]!, message: l.split('\t').slice(1).join('\t') }));
+  stashes.forEach((s, n) => git(['update-ref', `refs/vdx-own/stash/${n}`, s.sha], false));
+  // Detached: its HEAD as a ref; the clone fetches it only when it lacks that commit.
+  const detached = !branch.ok;
+  if (detached) git(['update-ref', 'refs/vdx-own/head', 'HEAD'], false);
+  return {
+    branch: branch.ok ? branch.out : null,
+    head: head.ok ? head.out : null,
+    stashes,
+    work,
+    detached,
+    undo: () => {
+      dropRefs(git, 'refs/vdx-own');
+      if (work) git(['stash', 'pop', '-q', '--index'], false);
+    },
+  };
+}
+
+/**
+ * `vdx shelve` of a second checkout, before the pause: its ignored files that Syncthing carries and what lies in its
+ * `.git` unknown to git, beside the clone on the shelf in `<clone>.own/<date> second checkout <name>/`, with
+ * `state.json` and a README that says where its refs went.
+ */
+export function keepSecondCheckout(
+  repo: string,
+  clone: string,
+  input: { own: Own; extras: string[]; aside: Aside; refs: string; name: string },
+  today: string,
+  deps: MoveDeps,
+): { set: string } | { error: string } {
+  const set = newSet(clone, 'second checkout', today, input.name);
+  const state: OwnState = {
+    kind: 'second checkout',
+    date: today,
+    from: repo,
+    branch: input.aside.branch,
+    head: input.aside.head,
+    branches: [],
+    stashes: input.aside.stashes,
+    work: input.aside.work,
+    detached: input.aside.detached,
+    files: input.own.carried,
+    skipped: input.own.skipped,
+    git: input.extras,
+    refs: input.refs,
+  };
+  try {
+    writeState(set, state);
+  } catch (e) {
+    dropSet(set);
+    return { error: `${set}: ${String(e)}` };
+  }
+  const failed = copyFiles(repo, input.own.carried, set, deps.sh) ?? copyGit(repo, input.extras, set, deps.sh);
   if (!failed) return { set };
   dropSet(set);
   return { error: failed };
@@ -259,8 +460,17 @@ function serverBranch(git: ReturnType<typeof gitIn>): { local: string; remote: s
  * `vdx shelve`, after the move, on this machine: what is the project's own goes beside it, then the clone goes
  * onto the server branch, clean. Lines for the person; ok false — a step failed, and what stays is said.
  */
-export function keepOwn(repo: string, today: string, deps: MoveDeps): { ok: boolean; lines: string[] } {
-  const own = ownOf(repo, deps);
+export function keepOwn(
+  repo: string,
+  today: string,
+  deps: MoveDeps,
+  /**
+   * What the plan read as its own at the old place: there Syncthing's index tells what it ignores, on the shelf
+   * right after the move it does not yet (Sidetrack #11). Read again when not given.
+   */
+  known?: Own,
+): { ok: boolean; lines: string[] } {
+  const own = known ?? ownOf(repo, deps);
   if (own.commits === null)
     return { ok: false, lines: [`✗ git cannot tell what of ${repo} is its own — it stays inside the clone`] };
   if (!own.commits && !own.uncommitted && !own.stashes && !own.carried.length)

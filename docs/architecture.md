@@ -127,11 +127,21 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   паузы, разговоры (`moveConversations`), доверие (`.claude.json`), путь памяти
   (`fixProjectMemory`), `move.after` профиля, сессии — снова, в том же разговоре
   (`runAi`, `runAiRemote`). Этот ход — `carryOut`; `runMove` только разбирает аргументы.
+  Сход Syncthing (`settle.ts`) — до вопросов и после подготовки по старому месту, после паузы
+  по новому — до шагов этой машины там (DL #31). Папка второго checkout (`drop`) не переезжает:
+  `rm -rf` на каждой машине в паузе, после проверки, что везде это репо.
+- `settle.ts` — сошёлся ли Syncthing машин, что пишут путь: каждая сканирует его
+  (`/rest/db/scan`), потом дважды подряд каждая знает индекс другой до её `sequence` и ничего под
+  путём не ждёт (`/rest/db/need`). API — `syncthing cli config gui dump-json`, ключ в curl через
+  stdin; папки машины читаются раз за команду (`known`). Проверено на двух Syncthing 2.1.6
+  (`docs/tasks/claude-memory-in-project/references/syncthing-settle-test.py`).
 - `shelf.ts` — `vdx take` и `vdx shelve`: стол и полка из профиля (`move.desk`, `move.shelf`),
   обход полки без захода в клоны (`scanShelf`), клон по remote (`<хост>/<путь>` без учёта
-  регистра; хост без точки — через `ssh -G`), место ссылки. Ветки и теги второго клона, которых
-  нет в проекте (`missingRefs`), до паузы уходят в проект, `refs/vdx-second-clone/<дата>/`
-  (`keepRefs`, DL #30). Шаги на полке (`ShelfSteps`:
+  регистра; хост без точки — через `ssh -G`), место ссылки. Ссылки второго клона, которых
+  нет в проекте (`missingRefs`, все пространства — DL #32), до паузы уходят в проект,
+  `refs/vdx-second-clone/<дата>/` (`keepRefs`, DL #30). `shelve` второго checkout, чьё место держит
+  клон того же репо (`secondCheckout`, DL #33): его ссылки — в клон, `refs/vdx-second-clone/<дата>/<имя>/`,
+  своё — рядом, папка — `drop`. Шаги на полке (`ShelfSteps`:
   ссылка, второй клон, снятие ссылки) `carryOut` делает на каждой машине с полкой, пока папки
   Syncthing на паузе: ссылка одной машины теряется, папка, удалённая на одной, остаётся у
   других с игнорируемым (DL #28 кристалла `claude-memory-in-project`).
@@ -142,7 +152,9 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   (`work.bundle`, `files/`, `state.json`, `README`) и только после проверки ставит клон на
   ветку сервера; `restoreOwn` после `take`
   возвращает и удаляет набор, когда вернулось всё; `keepSecondClone` — игнорируемое второго
-  клона перед тем, как его место займёт ссылка.
+  клона и верх его `.git`, кроме имён git (`unknownGitEntries`), перед тем, как его место займёт
+  ссылка; `stashAside` и `keepSecondCheckout` — второй checkout: незакоммиченное и stash — в
+  ссылки, остальное — в `<клон>.own/<дата> second checkout <имя>/`.
 - `mcp-server.ts` — MCP по stdio: `list_capabilities`, `vdx_audit`, глаголы,
   `vdx_record_success_path` (`specs/mcp-api.md`).
 

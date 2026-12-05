@@ -6,12 +6,15 @@ import {
   dropSet,
   hasShelveSets,
   keepOwn,
+  keepSecondCheckout,
   keepSecondClone,
   otherSets,
   type Own,
   OWN_SUFFIX,
   ownOf,
   restoreOwn,
+  stashAside,
+  unknownGitEntries,
 } from './own.ts';
 import {
   carryOut,
@@ -22,12 +25,15 @@ import {
   loadProfile,
   type MoveDeps,
   type Planned,
+  profileMachines,
   projectRootOf,
   realish,
+  settleDepsOf,
   type ShelfSteps,
   tilde,
   within,
 } from './move.ts';
+import { settle } from './settle.ts';
 
 /**
  * `vdx take` and `vdx shelve` — a project from the shelf (every clone, by `<host>/<path from the remote>`) onto
@@ -193,14 +199,19 @@ function named(list: string[], max = 4): string {
   return list.length <= max ? list.join(', ') : `${list.slice(0, max).join(', ')} and ${list.length - max} more`;
 }
 
-/** Before the pause: a second clone's ignored files beside it; the undo removes them if the take does not happen. */
-function keepBeside(clone: string, own: Own, deps: MoveDeps): (() => void) | null {
-  const kept = keepSecondClone(clone, own, deps.today, deps);
+/**
+ * Before the pause: a second clone's ignored files, and what lies at the top of its `.git` that git does not know,
+ * beside it; the undo removes them if the take does not happen.
+ */
+function keepBeside(clone: string, own: Own, extras: string[], deps: MoveDeps): (() => void) | null {
+  const kept = keepSecondClone(clone, own, extras, deps.today, deps);
   if ('error' in kept) {
-    deps.log(`✗ ${path.basename(clone)}: its ignored files did not go beside it — ${kept.error}`);
+    deps.log(`✗ ${path.basename(clone)}: its files did not go beside it — ${kept.error}`);
     return null;
   }
-  deps.log(`✓ ${path.basename(clone)}: ${named(own.carried)} → ${tilde(kept.set, deps.home)}/`);
+  deps.log(
+    `✓ ${path.basename(clone)}: ${named([...own.carried, ...extras.map((e) => `.git/${e}`)])} → ${tilde(kept.set, deps.home)}/`,
+  );
   return () => dropSet(kept.set);
 }
 
@@ -213,22 +224,28 @@ interface Ref {
 const SECOND_CLONE_REFS = 'refs/vdx-second-clone';
 
 /**
- * The second clone's branches (local and remote) whose tip no ref of the project reaches, and its tags the project
- * does not have as they are; null — git could not tell (claude-memory-in-project DL #30: `finamtrade-modules` lost
- * 14 server branches, a tag and its master with the clone).
+ * The second clone's refs the project lacks, in every namespace (claude-memory-in-project DL #30, #32): a ref to a
+ * commit no ref of the project reaches; a tag, or a ref to anything but a commit, the project does not have as it is.
+ * Not `refs/stash` (a clone with stash entries is its own, never replaced) nor a remote's `HEAD`. null — git could
+ * not tell.
+ * `finamtrade-modules` lost 14 server branches, a tag and its master with the clone, `ktalk-summary` its
+ * `refs/shelf/was/*`.
  */
 function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | null {
   const p = shellQuote(project);
+  const exact = `[ "$(git -C ${p} --no-optional-locks rev-parse -q --verify "$ref" 2>/dev/null)" = "$sha" ] || echo "missing $sha $ref"`;
   const ran = deps.sh(
     [
       `cd ${shellQuote(clone)} || exit 1`,
-      `refs=$(git --no-optional-locks for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes refs/tags) || exit 1`,
-      'printf "%s\\n" "$refs" | while read -r sha ref; do',
+      `refs=$(git --no-optional-locks for-each-ref --format='%(objectname) %(objecttype) %(refname)') || exit 1`,
+      'printf "%s\\n" "$refs" | while read -r sha type ref; do',
       '  [ -n "$ref" ] || continue',
       '  case "$ref" in',
-      '    (*/HEAD) ;;',
-      `    (refs/tags/*) [ "$(git -C ${p} --no-optional-locks rev-parse -q --verify "$ref" 2>/dev/null)" = "$sha" ] || echo "missing $sha $ref";;`,
-      `    (*) if git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :; else echo "missing $sha $ref"; fi;;`,
+      '    (*/HEAD|refs/stash) ;;',
+      `    (refs/tags/*) ${exact};;`,
+      `    (*) if [ "$type" != commit ]; then ${exact}`,
+      `        elif git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :`,
+      '        else echo "missing $sha $ref"; fi;;',
       '  esac',
       'done',
       'echo done',
@@ -243,11 +260,12 @@ function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | nu
 }
 
 /**
- * `vdx take`, before the pause: the second clone's refs the project lacks go into the project under
- * `refs/vdx-second-clone/<date>/`, each read back. Returns the undo (the refs go), or null after the reason is said.
+ * Before the pause: the refs one clone has and another lacks go into the other under `refs/vdx-second-clone/<date>/`
+ * (and `<name>/` below it, when given), each read back. Returns the undo (the refs go), or null after the reason is
+ * said.
  */
-function keepRefs(clone: string, project: string, missing: Ref[], deps: MoveDeps): (() => void) | null {
-  const base = `${SECOND_CLONE_REFS}/${deps.today}`;
+function keepRefs(clone: string, project: string, missing: Ref[], deps: MoveDeps, name?: string): (() => void) | null {
+  const base = `${SECOND_CLONE_REFS}/${deps.today}${name ? `/${name}` : ''}`;
   const into = (r: Ref) => `${base}/${r.ref.slice('refs/'.length)}`;
   const git = (args: string[]) => deps.sh(`git -C ${shellQuote(project)} ${args.map(shellQuote).join(' ')} 2>&1`);
   const undo = () => {
@@ -266,13 +284,11 @@ function keepRefs(clone: string, project: string, missing: Ref[], deps: MoveDeps
     undo();
     const why = fetched && fetched.status !== 0 ? fetched.stdout.trim().split('\n').pop() : '';
     deps.log(
-      `✗ ${path.basename(clone)}: its branches and tags did not go into the project${why ? ` — ${why}` : ''}; nothing moves`,
+      `✗ ${path.basename(clone)}: its refs did not go into ${path.basename(project)}${why ? ` — ${why}` : ''}; nothing moves`,
     );
     return null;
   }
-  deps.log(
-    `✓ ${path.basename(clone)}: ${missing.length} branch(es) and tag(s) → ${path.basename(project)} under ${base}/`,
-  );
+  deps.log(`✓ ${path.basename(clone)}: ${missing.length} ref(s) → ${path.basename(project)} under ${base}/`);
   return undo;
 }
 
@@ -316,15 +332,16 @@ function takeLink(
     const missing = missingRefs(clone, root, deps);
     if (!missing) {
       notes.push(
-        `second clone ${tilde(clone, home)}: git cannot tell which of its branches and tags the project has — left as it is; no link made`,
+        `second clone ${tilde(clone, home)}: git cannot tell which of its refs the project has — left as it is; no link made`,
       );
       return null;
     }
+    const extras = unknownGitEntries(clone);
     const beside = `${path.basename(clone)}${OWN_SUFFIX}/${deps.today} second clone/`;
     notes.push(
       `second clone ${tilde(clone, home)}: nothing of its own — the link takes its place${
         missing.length
-          ? `; branches and tags the project lacks go into it first, under ${SECOND_CLONE_REFS}/${deps.today}/: ${named(
+          ? `; refs the project lacks go into it first, under ${SECOND_CLONE_REFS}/${deps.today}/: ${named(
               missing.map((r) => r.ref.slice('refs/'.length)),
             )}`
           : ''
@@ -332,14 +349,18 @@ function takeLink(
         own.carried.length
           ? `; files git ignores, which Syncthing carries, go beside it into ${beside}: ${named(own.carried)}`
           : ''
+      }${
+        extras.length
+          ? `; what lies in its .git and is not git's own goes beside it into ${beside}git/: ${named(extras)}`
+          : ''
       }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
     );
-    if (missing.length || own.carried.length)
+    if (missing.length || own.carried.length || extras.length)
       planned.prepare = () => {
         const undoRefs = missing.length ? keepRefs(clone, root, missing, deps) : () => {};
         if (!undoRefs) return null;
-        if (!own.carried.length) return undoRefs;
-        const undoFiles = keepBeside(clone, own, deps);
+        if (!own.carried.length && !extras.length) return undoRefs;
+        const undoFiles = keepBeside(clone, own, extras, deps);
         if (!undoFiles) {
           undoRefs();
           return null;
@@ -442,21 +463,24 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
       const steps = takeLink(root, to, remote, places, scan, deps, planned);
       if (steps) planned.shelf = steps;
     }
-    // Taken from the shelf: what vdx shelve kept beside it comes back after the move.
+    // What vdx shelve kept beside the project's place on the shelf comes back: taken from the shelf, after the move;
+    // on the desk already, when its take could not bring it back (Syncthing had not settled, DL #31).
+    const place = within(root, places.shelf) ? root : planned.shelf?.link?.path;
+    if (place && hasShelveSets(place)) {
+      notes.push(
+        `its own, kept beside it by vdx shelve in ${path.basename(place)}${OWN_SUFFIX}/, comes back ${planned.stay ? 'into it' : 'after the move'}, once Syncthing has settled`,
+      );
+      planned.finish = () => said(restoreOwn(to, place, deps), deps);
+      planned.finishLater = `its own stays beside it in ${tilde(place, home)}${OWN_SUFFIX}/ for now — once Syncthing has settled: vdx take ${shellQuote(tilde(to, home))}`;
+    }
     if (within(root, places.shelf)) {
-      if (hasShelveSets(root)) {
-        notes.push(
-          `its own, kept beside it by vdx shelve in ${path.basename(root)}${OWN_SUFFIX}/, comes back after the move`,
-        );
-        planned.finish = () => said(restoreOwn(to, root, deps), deps);
-      }
       const others = otherSets(root);
       if (others.length)
         notes.push(
           `beside it, and not brought back: ${named(others.map((o) => path.basename(o)))} in ${path.basename(root)}${OWN_SUFFIX}/`,
         );
     }
-    if (planned.stay && !planned.shelf) {
+    if (planned.stay && !planned.shelf && !planned.finish) {
       log(`${planned.name}: on the desk already, in ${tilde(folder, home)}/ — ${notes.join('; ') || 'nothing to do'}`);
       continue;
     }
@@ -529,9 +553,17 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       steps.unlink = { path: to, target: ours[0]!.target };
     } else {
       to = placeFor(shelf, remote);
+      // A clone of it holds the place: this is a second checkout of that repository (DL #33).
+      if (scan.clones.some((c) => c.path === to && c.key === remote.key)) {
+        const planned = secondCheckout(root, to, deps);
+        if (typeof planned === 'string') refusals.push(planned);
+        else if (moves.some((m) => m.from === root)) refusals.push(`${tilde(root, home)}: named twice`);
+        else moves.push(planned);
+        continue;
+      }
       if (fs.existsSync(to) || scan.links.some((l) => l.path === to)) {
         refusals.push(
-          `${tilde(to, home)} on the shelf is taken${fs.existsSync(path.join(to, '.git')) ? ' by a clone of it' : ''} — nothing moved`,
+          `${tilde(to, home)} on the shelf is taken${fs.existsSync(path.join(to, '.git')) ? ` by a clone of ${originOf(to) ?? 'no origin'}` : ''} — nothing moved`,
         );
         continue;
       }
@@ -544,10 +576,15 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     const others = scan.clones.filter((c) => c.key === remote.key && c.path !== to);
     if (others.length)
       notes.push(`another clone of its origin on the shelf: ${named(others.map((c) => tilde(c.path, home)))}`);
-    const mine = mineOf(ownOf(root, deps));
-    if (mine.length)
+    const own = ownOf(root, deps);
+    const mine = mineOf(own);
+    if (!mine.length)
       notes.push(
-        `⚠ its own: ${mine.join(', ')} — after the move, beside it in ${path.basename(to)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch`,
+        `nothing of its own${own.skipped.length ? ` (Syncthing does not carry ${named(own.skipped)})` : ''} — it goes onto the shelf as it is`,
+      );
+    else
+      notes.push(
+        `⚠ its own: ${mine.join(', ')} — after the move, once Syncthing has settled, beside it in ${path.basename(to)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch`,
       );
     moves.push({
       name: path.basename(root),
@@ -555,7 +592,13 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       to,
       shelf: steps,
       notes,
-      finish: () => said(keepOwn(to, deps.today, deps), deps),
+      // What it holds of its own as read here, where Syncthing's index tells what it ignores (Sidetrack #11).
+      ...(mine.length
+        ? {
+            finish: () => said(keepOwn(to, deps.today, deps, own), deps),
+            finishLater: `its own stays inside the clone for now — once Syncthing has settled: vdx shelve ${shellQuote(tilde(to, home))}`,
+          }
+        : {}),
       fixMemory: false,
     });
   }
@@ -575,11 +618,126 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   }
   // The moves were refused (a check, the person's no): the clones on the shelf stay as they are too.
   if (code !== EXIT_MOVED && code !== EXIT_FAILED) return code;
+  // One machine's steps in a clone the other machines have too: once Syncthing on them all settled on it (DL #31).
+  const machines = profileMachines(environment, deps.env);
+  const settling = settleDepsOf(deps);
   for (const p of inPlace) {
     log(`${path.basename(p.root)}:`);
+    const settled = settle([{ path: p.root, machines }], tilde(p.root, home), settling);
+    if (!settled.ok) {
+      log(
+        `  ✗ Syncthing has not settled it: ${settled.why} — its own stays inside the clone; later: vdx shelve ${shellQuote(tilde(p.root, home))}`,
+      );
+      code = EXIT_FAILED;
+      continue;
+    }
     if (!said(keepOwn(p.root, deps.today, deps), deps)) code = EXIT_FAILED;
   }
   return code;
+}
+
+/** A name as one component of a ref: what git does not allow in it becomes `-`. */
+function refName(name: string): string {
+  return (
+    name
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^[.-]+/, '')
+      .replace(/\.lock$/, '-lock')
+      .replace(/\.+$/, '') || 'checkout'
+  );
+}
+
+/**
+ * `vdx shelve` of a second checkout whose place on the shelf a clone of the same repository holds (DL #33,
+ * infra-hq `shelve-second-clone-place-taken`): before the pause, its uncommitted work and stash entries become refs,
+ * every ref of it the clone lacks goes into the clone under `refs/vdx-second-clone/<date>/<name>/`, its ignored files
+ * and unknown `.git` entries beside the clone; then the folder goes on every machine that has it. A string — why not.
+ */
+function secondCheckout(root: string, clone: string, deps: MoveDeps): Planned | string {
+  const { home } = deps;
+  const where = tilde(root, home);
+  let dotGit: fs.Stats | null = null;
+  try {
+    dotGit = fs.statSync(path.join(root, '.git'));
+  } catch {
+    // none
+  }
+  if (!dotGit?.isDirectory())
+    return `${where}: its .git is not a folder (a worktree?), and a clone of it holds its place ${tilde(clone, home)} — nothing moved`;
+  try {
+    if (fs.readdirSync(path.join(root, '.git', 'worktrees')).length)
+      return `${where}: it has worktrees, and it would go — git worktree remove them first; nothing moved`;
+  } catch {
+    // no worktrees
+  }
+  const own = ownOf(root, deps);
+  if (own.commits === null) return `${where}: git cannot tell what of it is its own — nothing moved`;
+  const missing = missingRefs(root, clone, deps);
+  if (!missing)
+    return `${where}: git cannot tell which of its refs the clone ${tilde(clone, home)} has — nothing moved`;
+  const extras = unknownGitEntries(root);
+  const name = refName(path.basename(root));
+  const refs = `${SECOND_CLONE_REFS}/${deps.today}/${name}`;
+  const beside = `${path.basename(clone)}${OWN_SUFFIX}/${deps.today} second checkout ${name}/`;
+  const work = [
+    ...(own.uncommitted ? [`${own.uncommitted} uncommitted (the index too)`] : []),
+    ...(own.stashes ? [`${own.stashes} stash(es)`] : []),
+  ];
+  const kept = [
+    missing.length || work.length
+      ? `into the clone under ${refs}/: ${named([...missing.map((r) => r.ref.slice('refs/'.length)), ...work])}`
+      : '',
+    own.carried.length
+      ? `files git ignores, which Syncthing carries, beside the clone into ${beside}: ${named(own.carried)}`
+      : '',
+    extras.length ? `what lies in its .git and is not git's own, into ${beside}git/: ${named(extras)}` : '',
+  ].filter(Boolean);
+  const notes = [
+    `second checkout: a clone of it holds its place ${tilde(clone, home)} on the shelf — it goes on every machine that has it; ${
+      kept.length ? `⚠ what the clone lacks goes first — ${kept.join('; ')}` : 'the clone has all of it'
+    }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
+  ];
+  const prepare = (): (() => void) | null => {
+    const label = path.basename(root);
+    const aside = stashAside(root, own, deps.today, deps);
+    if (!aside) {
+      deps.log(`✗ ${label}: git stash could not take its uncommitted work; nothing moves`);
+      return null;
+    }
+    const now = missingRefs(root, clone, deps);
+    if (!now) {
+      aside.undo();
+      deps.log(`✗ ${label}: git cannot tell which of its refs the clone has; nothing moves`);
+      return null;
+    }
+    const undoRefs = now.length ? keepRefs(root, clone, now, deps, name) : () => {};
+    if (!undoRefs) {
+      aside.undo();
+      return null;
+    }
+    if (!now.length && !own.carried.length && !extras.length)
+      return () => {
+        undoRefs();
+        aside.undo();
+      };
+    const set = keepSecondCheckout(root, clone, { own, extras, aside, refs, name }, deps.today, deps);
+    if ('error' in set) {
+      undoRefs();
+      aside.undo();
+      deps.log(`✗ ${label}: its files did not go beside the clone — ${set.error}; nothing moves`);
+      return null;
+    }
+    deps.log(
+      `✓ ${label}: state.json${own.carried.length || extras.length ? ' and its files' : ''} → ${tilde(set.set, home)}/`,
+    );
+    return () => {
+      dropSet(set.set);
+      undoRefs();
+      aside.undo();
+    };
+  };
+  return { name: path.basename(root), from: root, to: clone, drop: true, notes, prepare, fixMemory: false };
 }
 
 /** What `vdx shelve` names as the project's own in its plan; [] — nothing goes beside the clone. */

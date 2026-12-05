@@ -563,11 +563,25 @@ commands run
 with VDX_MOVE_FROM and VDX_MOVE_TO — for tools that keep the project's path in
 their own files.
 
+A step one machine makes in a folder other machines move too waits until Syncthing on
+the machines that move it has settled on the path (0.83): each scans it, each has the
+other's index, and none needs anything under it — else Syncthing keeps two versions of
+what both machines wrote: sync-conflict copies, files back from the other machine. So
+the old place is settled before the questions (a busy Syncthing, a rescan after the
+last pause, is waited for while the sessions still run) and again once they are
+closed; the new place after the pause, before this machine's own steps there (the
+memory path, vdx shelve's own beside the clone, what vdx take brings back). Each
+machine's Syncthing is asked over its REST API, at the address and with the key its
+syncthing cli has. Not settled within 15 minutes: before the pause nothing moves;
+after it those steps are left and named, each with the command that does them later.
+Several projects in one command wait once.
+
   --dry-run     print the plan — what moves where, the Syncthing case and pauses, peers, copies,
                 sessions, processes; move nothing
 
 Exit codes: 0 moved; 2 usage or profile error; 3 refused by a check, nothing moved;
-4 a step failed — what was moved is put back where it could be, and named.
+4 a step failed — what was moved is put back where it could be, and named; or Syncthing
+did not settle after the pause, and the steps left are named.
 `,
     bools: ['dry-run'],
     positionals: 64,
@@ -586,16 +600,20 @@ lost to Syncthing, and a folder deleted on one keeps the others' ignored files.
 Where the link goes: a project taken from the shelf — its own place there. Else the
 clone of its origin on the shelf (found by the remote, host and path, not by its place):
 when nothing in it is its own (commits no remote branch has, uncommitted files, stashes),
-the link takes its place — its branches (local and remote) whose tip no ref of the project
-reaches, and its tags the project does not have, go into the project first, under
-refs/vdx-second-clone/<date>/; files git ignores that Syncthing carries (.env and the like) go
-beside it, into <place>.own/<date> second clone/, and what Syncthing does not carry
-(node_modules) goes with it; else it is named and left, and no link is made. No such clone —
+the link takes its place — its refs the project lacks, in every namespace (branches local
+and remote whose tip no ref of the project reaches; tags, refs/shelf/... and others the
+project does not have as they are), go into the project first, under
+refs/vdx-second-clone/<date>/; files git ignores that Syncthing carries (.env and the like),
+and what lies at the top of its .git that is not git's own (a patch, a conflict copy), go
+beside it, into <place>.own/<date> second clone/ (the latter in git/), and what Syncthing
+does not carry (node_modules) goes with it; else it is named and left, and no link is made. No such clone —
 <shelf>/<host>/<path from the remote>. A project without origin lives on the desk only. A
 project of the desk taken again: its link follows it (--in another group), or is made
 where it is missing. A project taken from the shelf gets back what vdx shelve kept beside
-it: its branches, stashes, uncommitted work and ignored files; the set beside it goes once
-all of it is back, and what did not come back is named and stays there.
+it — its branches, stashes, uncommitted work and ignored files — once Syncthing has settled
+the move (see vdx move --help); the set beside it goes once all of it is back, and what did
+not come back is named and stays there. Not settled: the set stays, and vdx take of the
+project on the desk brings it back later.
 
   --in <group>  a group on the desk: GA, SPACE, limex-team/sparta; without it, the top
   --dry-run     print the plan — the move, the link, the second clone; change nothing
@@ -615,15 +633,27 @@ link to it there, else at <shelf>/<host>/<path from the remote>. It is vdx move 
 machine of the profile, its checks, the pause of the Syncthing folders, the memory path,
 the conversations, the trust, zoxide, move.after; the link goes on every machine that has
 it, while the folders are paused, and comes back if the move fails. A project without
-origin is refused — it lives on the desk; a place taken by a clone is refused, with its
-path. The shelf stays a mirror of the server: what is the project's own — branches with
-commits no remote branch has, stashes, uncommitted and untracked files (git stash -u),
-files git ignores that Syncthing carries (.env, an ignored .claude/memory/) — goes beside
-the clone into <place>.own/<date> shelve/ (work.bundle, files/, state.json, README), and
+origin is refused — it lives on the desk; a place taken by a clone of another repository
+is refused, with its path. The shelf stays a mirror of the server: what is the project's
+own — branches with commits no remote branch has, stashes, uncommitted and untracked
+files (git stash -u), files git ignores that Syncthing carries (.env, an ignored
+.claude/memory/) — goes beside the clone into <place>.own/<date> shelve/ (work.bundle,
+files/, state.json, README) once Syncthing has settled the move (see vdx move --help), and
 only once all of it is read back the clone goes onto its server branch, clean. The next
-vdx take brings it back. The memory path is left as it is; that take sets it. A clone
-already on the shelf with its own inside (a shelve that stopped half-way, work done on
-the shelf) gets the same, and nothing moves; with nothing of its own — nothing to do.
+vdx take brings it back. Not settled: it stays inside the clone, and vdx shelve of the
+clone on the shelf puts it beside later. The memory path is left as it is; that take sets
+it. A clone already on the shelf with its own inside (a shelve that stopped half-way, work
+done on the shelf) gets the same once Syncthing has settled on it, and nothing moves; with
+nothing of its own — nothing to do.
+
+A place a clone of the same repository holds makes the project a second checkout of it
+(0.83): before the pause its uncommitted work (the index too) and its stash entries become
+refs, every ref of it the clone lacks goes into the clone under
+refs/vdx-second-clone/<date>/<name>/, its ignored files that Syncthing carries and what lies
+in its .git unknown to git go beside the clone into <place>.own/<date> second checkout
+<name>/ (state.json, a README with how to get it back); then the folder goes, rm -rf on
+every machine that has it, while its Syncthing folder is paused — the shelf's is not.
+Nothing stays at the old place. vdx take of the clone names that set and leaves it.
 
   --dry-run     print the plan; change nothing
 

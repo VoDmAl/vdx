@@ -57,6 +57,13 @@ const setSync = (home: string, change: (c: SyncConfig) => void) => {
   const c = syncConfig(home);
   change(c);
   fs.writeFileSync(path.join(bin(home), 'sync.json'), JSON.stringify(c));
+  // The fake syncthing reads its folders from a plain list: a shell starts faster than node.
+  fs.writeFileSync(
+    path.join(bin(home), 'folders.txt'),
+    Object.entries(c.folders)
+      .map(([id, f]) => `${id}\t${f.path}\n`)
+      .join(''),
+  );
 };
 const caughtUp = (home: string, code: number) => setSync(home, (c) => (c.code = code));
 /** The machine's "AI Projects" folder in Syncthing — or another one, or none. */
@@ -104,23 +111,73 @@ process.stdout.write(JSON.stringify({ paths, folders }));
 `,
   );
   write(path.join(bin(home), 'myid'), `${ID(home)}\n`);
+  // syncthing: its device id, its folders (folders.txt, from sync.json), pausing them, its REST API's address and key.
   tool(
     home,
     'syncthing',
     [
       '#!/bin/sh',
-      'd=$(dirname "$0")',
+      'd=$(dirname "$0"); t=$(printf "\\t")',
       '[ -f "$d/syncthing-fails" ] && exit 1',
       'case "$1 $2 $3" in',
       `  "cli show system") printf '{\\n  "myID": "%s"\\n}\\n' "$(cat "$d/myid")";;`,
-      '  "cli config folders") case "$5 $6" in',
-      '    "paused set") echo "$4 $7" >> "$d/paused.log"; echo "$7" > "$d/paused-$4";;',
-      '    "paused get") cat "$d/paused-$4" 2>/dev/null || echo false;;',
-      '  esac;;',
+      '  "cli config gui") [ "$4" = dump-json ] && [ ! -f "$d/no-api" ] || exit 1',
+      `    printf '{\\n  "address": "127.0.0.1:8384",\\n  "useTLS": false,\\n  "apiKey": "test-key"\\n}\\n';;`,
+      '  "cli config folders")',
+      '    [ "$4" = list ] && { cut -f1 "$d/folders.txt"; exit 0; }',
+      '    case "$5 $6" in',
+      '      "path get") while IFS="$t" read -r id p; do [ "$id" = "$4" ] && { echo "$p"; exit 0; }; done < "$d/folders.txt"; exit 1;;',
+      '      "paused set") [ -f "$d/pause-fails" ] && exit 1; echo "$4 $7" >> "$d/paused.log"; echo "$7" > "$d/paused-$4";;',
+      '      "paused get") cat "$d/paused-$4" 2>/dev/null || echo false;;',
+      '    esac;;',
+      '  "cli debug file") echo "{}";;',
       'esac',
       '',
     ].join('\n'),
   );
+  // curl to that API: scans are logged, status and need come from settle.json — how many polls the other machine's
+  // index lags behind, what is on its way and for how many polls.
+  tool(
+    home,
+    'curl',
+    `#!${process.execPath}
+const fs = require('fs'), path = require('path');
+const d = __dirname, a = process.argv.slice(2), at = (f) => path.join(d, f);
+let method = 'GET', url = '', w = null;
+const q = {};
+for (let i = 0; i < a.length; i++) {
+  const x = a[i];
+  if (x === '-X') method = a[++i];
+  else if (x === '-w') w = a[++i];
+  else if (['-o', '-m', '-K', '--unix-socket'].includes(x)) i++;
+  else if (x === '--data-urlencode') { const kv = a[++i], j = kv.indexOf('='); q[kv.slice(0, j)] = kv.slice(j + 1); }
+  else if (!x.startsWith('-')) url = x;
+}
+fs.appendFileSync(at('curl-stdin.log'), fs.readFileSync(0, 'utf8'));
+const s = JSON.parse(fs.readFileSync(at('settle.json'), 'utf8'));
+const me = fs.readFileSync(at('myid'), 'utf8').trim();
+const p = new URL(url).pathname;
+if (p === '/rest/db/scan' && method === 'POST') {
+  fs.appendFileSync(at('scans.log'), q.folder + '|' + q.sub + '\\n');
+  process.stdout.write(w ? (s.scanFails ? '500' : '200') : '');
+} else if (p === '/rest/db/status') {
+  s.polls = (s.polls || 0) + 1;
+  fs.writeFileSync(at('settle.json'), JSON.stringify(s));
+  const remoteSequence = {};
+  // lagAfterPause: once a folder was paused here, the other machine's index never catches up.
+  const paused = fs.existsSync(at('paused.log')) && fs.readFileSync(at('paused.log'), 'utf8').includes(' true');
+  // lagFrom: the other machine's index falls behind from this poll on (after the first settle of a command).
+  const behind = s.polls <= (s.lag || 0) || (s.lagAfterPause && paused) || (s.lagFrom && s.polls >= s.lagFrom);
+  for (const id of ['HERE-ID', 'M3-ID']) if (id !== me) remoteSequence[id] = behind ? 3 : 10;
+  const need = s.polls <= (s.needPolls || 0) ? s.need || [] : [];
+  process.stdout.write(JSON.stringify({ state: 'idle', sequence: 10, remoteSequence, needTotalItems: need.length }, null, 2));
+} else if (p === '/rest/db/need') {
+  const need = s.polls <= (s.needPolls || 0) ? s.need || [] : [];
+  process.stdout.write(JSON.stringify({ progress: [], queued: [], rest: need.map((name) => ({ name })) }, null, 2));
+} else process.exit(22);
+`,
+  );
+  fs.writeFileSync(path.join(bin(home), 'settle.json'), '{}');
   tool(
     home,
     'docker',
@@ -128,6 +185,7 @@ process.stdout.write(JSON.stringify({ paths, folders }));
   );
   tool(home, 'lsof', '#!/bin/sh\ncat "$(dirname "$0")/lsof.txt" 2>/dev/null\nexit 0\n');
   fs.writeFileSync(path.join(bin(home), 'sync.json'), JSON.stringify({ folders: {}, code: 0 } satisfies SyncConfig));
+  fs.writeFileSync(path.join(bin(home), 'folders.txt'), '');
 }
 
 /**
@@ -338,6 +396,37 @@ describe('vdx move', () => {
     expect(logs.join('\n')).toContain('Syncthing on m3 has changes on the way — waiting');
   });
 
+  it('Syncthing: the copies settle before the pause — each machine scans the old place, the other index is waited for', () => {
+    fs.writeFileSync(path.join(bin(m3), 'settle.json'), JSON.stringify({ lag: 2 }));
+    expect(move()).toBe(EXIT_MOVED);
+    const out = logs.join('\n');
+    expect(out).toContain('… Syncthing on here, m3: ~/AI Projects/proj — m3 has not yet what here announced; waiting');
+    expect(out).toContain('✓ Syncthing on here, m3: ~/AI Projects/proj — one version on each');
+    expect(out.indexOf('one version on each')).toBeLessThan(out.indexOf('⏸ AI Projects paused'));
+    for (const home of [here, m3])
+      expect(fs.readFileSync(path.join(bin(home), 'scans.log'), 'utf8')).toContain('AI Projects|proj\n');
+    // The API's key goes to curl through stdin, not on its command line.
+    expect(fs.readFileSync(path.join(bin(here), 'curl-stdin.log'), 'utf8')).toContain('X-API-Key: test-key');
+  });
+
+  it('Syncthing that does not settle, or cannot be asked, refuses the move before a session is closed', () => {
+    fs.writeFileSync(path.join(bin(m3), 'settle.json'), JSON.stringify({ need: ['proj/README.md'], needPolls: 1000 }));
+    const pid = session(here, 'idle');
+    expect(move({ settleWaitMs: 0 })).toBe(EXIT_REFUSED);
+    expect(logs.join('\n')).toContain(
+      '✗ Syncthing has not settled the folder(s) to move: 1 file(s) on the way to m3, proj/README.md among them',
+    );
+    expect(alive(pid)).toBe(true);
+    expect(fs.existsSync(projDir(here)) && fs.existsSync(projDir(m3))).toBe(true);
+    expect(pausedLog(here) + pausedLog(m3)).toBe('');
+    logs = [];
+    fs.writeFileSync(path.join(bin(m3), 'settle.json'), '{}');
+    fs.writeFileSync(path.join(bin(m3), 'no-api'), '');
+    expect(move()).toBe(EXIT_REFUSED);
+    expect(logs.join('\n')).toContain('Syncthing on m3 cannot be asked: syncthing cli does not answer');
+    expect(fs.existsSync(projDir(here))).toBe(true);
+  });
+
   it('Syncthing: "cannot tell" refuses the move', () => {
     caughtUp(m3, 3);
     expect(move()).toBe(EXIT_REFUSED);
@@ -430,11 +519,7 @@ describe('vdx move', () => {
     );
     fs.rmSync(path.join(bin(m3), 'syncthing-fails'));
     // It answers its id, but the pause does not take: what was paused is resumed.
-    tool(
-      m3,
-      'syncthing',
-      `#!/bin/sh\ncase "$1 $2 $3" in "cli show system") printf '"myID": "M3-ID"\n';; *) exit 1;; esac\n`,
-    );
+    fs.writeFileSync(path.join(bin(m3), 'pause-fails'), '');
     logs = [];
     expect(move()).toBe(EXIT_FAILED);
     expect(logs.join('\n')).toContain('✗ could not pause AI Projects on m3');
@@ -602,7 +687,7 @@ describe('vdx take and vdx shelve', () => {
 
     expect(take({}, {}, true)).toBe(EXIT_MOVED);
     expect(logs.join('\n')).toContain(
-      'nothing of its own — the link takes its place; branches and tags the project lacks go into it first, under refs/vdx-second-clone/2026-10-27/: remotes/origin/legacy, tags/hotfix-1',
+      'nothing of its own — the link takes its place; refs the project lacks go into it first, under refs/vdx-second-clone/2026-10-27/: remotes/origin/legacy, tags/hotfix-1',
     );
     logs = [];
     expect(take()).toBe(EXIT_MOVED);
@@ -613,7 +698,62 @@ describe('vdx take and vdx shelve', () => {
     expect(ref('tags/hotfix-1')).toBe(tag);
     expect(git(project, 'tag').toString().trim()).toBe('');
     for (const home of [here, m3]) expect(fs.lstatSync(onShelf(home)).isSymbolicLink()).toBe(true);
-    expect(logs.join('\n')).toContain('✓ proj: 2 branch(es) and tag(s) → proj under refs/vdx-second-clone/2026-10-27/');
+    expect(logs.join('\n')).toContain('✓ proj: 2 ref(s) → proj under refs/vdx-second-clone/2026-10-27/');
+  });
+
+  it("take: a second clone's refs in every namespace, and what git does not know in its .git, go along", () => {
+    secondClone();
+    const clone = onShelf(here);
+    // As nas-info's shelf-unstick left them (infra-hq move-syncthing-divergence): its own under refs/shelf/was/, a patch.
+    write(path.join(clone, 'was.txt'), 'was\n');
+    git(clone, 'add', 'was.txt');
+    git(clone, 'commit', '-q', '-m', 'was');
+    const was = git(clone, 'rev-parse', 'HEAD').toString().trim();
+    git(clone, 'update-ref', 'refs/shelf/was/2026-11-22/main', was);
+    git(clone, 'reset', '-q', '--hard', 'HEAD~1');
+    write(path.join(clone, '.git', 'shelf-was-x.patch'), 'diff\n');
+    write(path.join(clone, '.git', '.gitstatus.abc'), 'tmp\n');
+    fs.rmSync(onShelf(m3), { recursive: true });
+    fs.cpSync(clone, onShelf(m3), { recursive: true });
+    expect(take({}, {}, true)).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain(
+      "under refs/vdx-second-clone/2026-10-27/: shelf/was/2026-11-22/main; what lies in its .git and is not git's own goes beside it into proj.own/2026-10-27 second clone/git/: shelf-was-x.patch",
+    );
+    expect(take()).toBe(EXIT_MOVED);
+    const project = path.join(desk(here), 'GA', 'proj');
+    expect(
+      git(project, 'rev-parse', 'refs/vdx-second-clone/2026-10-27/shelf/was/2026-11-22/main').toString().trim(),
+    ).toBe(was);
+    const kept = `${clone}.own/2026-10-27 second clone`;
+    expect(fs.readFileSync(path.join(kept, 'git', 'shelf-was-x.patch'), 'utf8')).toBe('diff\n');
+    expect(fs.existsSync(path.join(kept, 'git', '.gitstatus.abc'))).toBe(false);
+    expect(json(path.join(kept, 'state.json'))['git']).toEqual(['shelf-was-x.patch']);
+    for (const home of [here, m3]) expect(fs.lstatSync(onShelf(home)).isSymbolicLink()).toBe(true);
+  });
+
+  it('take: Syncthing not settled after the prepared steps — they are undone, nothing moves, the session starts again', () => {
+    secondClone();
+    const clone = onShelf(here);
+    const server = path.join(base, 'server.git');
+    git(clone, 'checkout', '-q', '-b', 'legacy');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'legacy work');
+    git(clone, 'push', '-q', server, 'legacy');
+    git(clone, 'fetch', '-q', server, '+refs/heads/*:refs/remotes/origin/*');
+    git(clone, 'checkout', '-q', '-');
+    git(clone, 'branch', '-q', '-D', 'legacy');
+    fs.rmSync(onShelf(m3), { recursive: true });
+    fs.cpSync(clone, onShelf(m3), { recursive: true });
+    // The first settle (before the questions) passes; after the refs went into the project m3 falls behind.
+    fs.writeFileSync(path.join(bin(m3), 'settle.json'), JSON.stringify({ lagFrom: 3 }));
+    session(here, 'idle');
+    expect(take({}, { settleWaitMs: 0 })).toBe(EXIT_FAILED);
+    const out = logs.join('\n');
+    expect(out).toContain('✓ proj: 1 ref(s) → proj under refs/vdx-second-clone/2026-10-27/');
+    expect(out).toContain('✗ Syncthing has not settled the folder(s) to move: m3 has not yet what here announced');
+    expect(sh(projDir(here), 'git for-each-ref refs/vdx-second-clone')).toBe('');
+    expect(pausedLog(here) + pausedLog(m3)).toBe('');
+    for (const home of [here, m3]) expect(fs.lstatSync(onShelf(home)).isDirectory()).toBe(true);
+    expect(restarts.map((r) => r.path)).toEqual([projDir(here)]);
   });
 
   it('take: a second clone with its own work is left as it is, and no link is made', () => {
@@ -688,16 +828,102 @@ describe('vdx take and vdx shelve', () => {
     expect(logs.join('\n')).toContain('is on the shelf already, nothing of its own — nothing to do');
   });
 
-  it('shelve refuses a project without origin, and a place a clone of it holds', () => {
+  it('shelve refuses a project without origin, and a place a clone of another repository holds', () => {
     git(projDir(here), 'remote', 'remove', 'origin');
     expect(shelve([projDir(here)])).toBe(EXIT_USAGE);
     expect(logs.join('\n')).toContain('no origin — the shelf keeps clones by their remote');
     git(projDir(here), 'remote', 'add', 'origin', ORIGIN);
     secondClone();
+    git(onShelf(here), 'remote', 'set-url', 'origin', 'git@example.com:other/x.git');
     logs = [];
     expect(shelve([projDir(here)])).toBe(EXIT_USAGE);
-    expect(logs.join('\n')).toContain('on the shelf is taken by a clone of it');
+    expect(logs.join('\n')).toContain('on the shelf is taken by a clone of git@example.com:other/x.git');
     expect(fs.existsSync(projDir(here))).toBe(true);
+  });
+
+  it('shelve of a second checkout whose place a clone of it holds: what the clone lacks goes into it and beside it; the checkout goes', () => {
+    secondClone();
+    // As finra-compliance-lifesaver (infra-hq shelve-second-clone-place-taken): files in the index, vendor ignored.
+    const root = projDir(here);
+    write(path.join(root, '.git', 'info', 'exclude'), 'vendor/\nnode_modules/\n');
+    write(path.join(root, 'vendor', 'autoload.php'), '<?php\n');
+    write(path.join(root, '.idea', 'a.xml'), '<a/>\n');
+    git(root, 'add', '.idea/a.xml');
+    write(path.join(root, '.git', 'shelf-was-x.patch'), 'diff\n');
+    // m3's copy is the same repository, as Syncthing keeps it.
+    fs.rmSync(projDir(m3), { recursive: true });
+    fs.cpSync(root, projDir(m3), { recursive: true });
+    const clone = onShelf(here);
+    const branches = sh(clone, "git for-each-ref --format='%(refname)' refs/heads");
+
+    expect(shelve([root], true)).toBe(EXIT_MOVED);
+    let out = logs.join('\n');
+    expect(out).toContain(
+      'proj: ~/AI Projects/proj — goes; the clone ~/Working/repos/example.com/grp/proj keeps what is its own',
+    );
+    expect(out).toMatch(
+      /second checkout: a clone of it holds its place ~\/Working\/repos\/example\.com\/grp\/proj on the shelf — it goes on every machine that has it; ⚠ what the clone lacks goes first — into the clone under refs\/vdx-second-clone\/2026-10-27\/proj\/: \d+ uncommitted \(the index too\); files git ignores, which Syncthing carries, beside the clone into proj\.own\/2026-10-27 second checkout proj\/: .*vendor.*; what lies in its \.git and is not git's own, into proj\.own\/2026-10-27 second checkout proj\/git\/: shelf-was-x\.patch/,
+    );
+    expect(out).not.toContain('paused while it moves: repos');
+    expect(fs.existsSync(root)).toBe(true);
+
+    logs = [];
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    for (const home of [here, m3]) {
+      expect(fs.existsSync(projDir(home))).toBe(false);
+      expect(pausedLog(home)).toContain('AI Projects true');
+      expect(pausedLog(home)).not.toContain('repos');
+    }
+    const set = `${clone}.own/2026-10-27 second checkout proj`;
+    expect(fs.readFileSync(path.join(set, 'files', 'vendor', 'autoload.php'), 'utf8')).toBe('<?php\n');
+    expect(fs.readFileSync(path.join(set, 'git', 'shelf-was-x.patch'), 'utf8')).toBe('diff\n');
+    const state = json(path.join(set, 'state.json'));
+    expect([state['kind'], state['work'], state['refs']]).toEqual([
+      'second checkout',
+      true,
+      'refs/vdx-second-clone/2026-10-27/proj',
+    ]);
+    expect(fs.readFileSync(path.join(set, 'README'), 'utf8')).toContain(
+      'git stash apply --index refs/vdx-second-clone/2026-10-27/proj/vdx-own/stash/0',
+    );
+    // The uncommitted work, the index with it, is a stash entry in the clone; the clone itself is as it was.
+    const stash = 'refs/vdx-second-clone/2026-10-27/proj/vdx-own/stash/0';
+    expect(sh(clone, `git diff --name-only ${stash}^1 ${stash}^2`)).toBe('.idea/a.xml');
+    expect(sh(clone, 'git status --porcelain')).toBe('');
+    expect(sh(clone, "git for-each-ref --format='%(refname)' refs/heads")).toBe(branches);
+    out = logs.join('\n');
+    expect(out).toContain('✓ proj: ~/AI Projects/proj gone on here, m3');
+    // Taken later, the clone names the set it does not bring back.
+    logs = [];
+    expect(take({ sources: [clone], group: undefined }, {}, true)).toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain('beside it, and not brought back: 2026-10-27 second checkout proj in proj.own/');
+  });
+
+  it('shelve of a second checkout that does not happen: its work back in it, nothing left in the clone or beside it', () => {
+    secondClone();
+    const root = projDir(here);
+    write(path.join(root, '.idea', 'a.xml'), '<a/>\n');
+    git(root, 'add', '.idea/a.xml');
+    fs.writeFileSync(path.join(bin(m3), 'pause-fails'), '');
+    expect(shelve([root])).toBe(EXIT_FAILED);
+    expect(logs.join('\n')).toContain('✗ could not pause AI Projects on m3');
+    expect(sh(root, 'git diff --cached --name-only')).toBe('.idea/a.xml');
+    expect(sh(root, 'git stash list')).toBe('');
+    expect(sh(root, 'git for-each-ref refs/vdx-own')).toBe('');
+    expect(sh(onShelf(here), 'git for-each-ref refs/vdx-second-clone')).toBe('');
+    expect(fs.existsSync(`${onShelf(here)}.own`)).toBe(false);
+  });
+
+  it('shelve of a second checkout: a copy that is no repository on another machine — nothing goes anywhere', () => {
+    secondClone();
+    const root = projDir(here);
+    write(path.join(root, '.idea', 'a.xml'), '<a/>\n');
+    git(root, 'add', '.idea/a.xml');
+    expect(shelve([root])).toBe(EXIT_FAILED);
+    expect(logs.join('\n')).toContain('✗ proj: on m3 ~/AI Projects/proj is no git repository; nothing goes');
+    for (const home of [here, m3]) expect(fs.existsSync(projDir(home))).toBe(true);
+    expect(sh(root, 'git diff --cached --name-only')).toBe('.idea/a.xml');
+    expect(sh(onShelf(here), 'git for-each-ref refs/vdx-second-clone')).toBe('');
   });
 
   /** The project's origin a real server: its branches are on origin, the upstream set; the URL stays example.com. */
@@ -749,6 +975,67 @@ describe('vdx take and vdx shelve', () => {
     expect(sh(back, 'git stash list')).toBe('');
     expect(fs.existsSync(`${clone}.own`)).toBe(false);
     expect(logs.join('\n')).toContain('✓ 2026-10-27 shelve: its own is back in the project');
+  });
+
+  it('shelve: its own goes beside the clone once Syncthing settled the move; not settled — it stays inside, named', () => {
+    withServer();
+    const root = projDir(here);
+    write(path.join(root, '.gitignore'), '.env\nnode_modules/\n');
+    git(root, 'add', '.gitignore');
+    git(root, 'commit', '-q', '-m', 'own commit');
+    write(path.join(root, '.env'), 'SECRET=1\n');
+    for (const home of [here, m3])
+      fs.writeFileSync(path.join(bin(home), 'settle.json'), JSON.stringify({ lagAfterPause: true }));
+    expect(runShelve({ sources: [root], dryRun: false }, deps({ settleWaitMs: 0 }))).toBe(EXIT_FAILED);
+    const clone = onShelf(here);
+    expect(logs.join('\n')).toContain(
+      "⚠ proj: its own stays inside the clone for now — once Syncthing has settled: vdx shelve '~/Working/repos/example.com/grp/proj'",
+    );
+    expect(fs.existsSync(path.join(clone, '.env'))).toBe(true);
+    expect(fs.existsSync(`${clone}.own`)).toBe(false);
+    // After the resume each machine scanned the new place.
+    for (const home of [here, m3])
+      expect(fs.readFileSync(path.join(bin(home), 'scans.log'), 'utf8')).toContain('repos|example.com/grp/proj\n');
+    // Settled later: vdx shelve of the clone on the shelf puts its own beside it.
+    for (const home of [here, m3]) fs.writeFileSync(path.join(bin(home), 'settle.json'), '{}');
+    logs = [];
+    expect(shelve([clone])).toBe(EXIT_MOVED);
+    expect(fs.readFileSync(path.join(`${clone}.own/2026-10-27 shelve`, 'files', '.env'), 'utf8')).toBe('SECRET=1\n');
+    expect(fs.existsSync(path.join(clone, '.env'))).toBe(false);
+  });
+
+  it('take: its own comes back once Syncthing settled; not settled — vdx take of it on the desk brings it back', () => {
+    withServer();
+    const root = projDir(here);
+    write(path.join(root, '.gitignore'), '.env\nnode_modules/\n');
+    git(root, 'add', '.gitignore');
+    git(root, 'commit', '-q', '-m', 'own commit');
+    write(path.join(root, '.env'), 'SECRET=1\n');
+    expect(shelve([root])).toBe(EXIT_MOVED);
+    const clone = onShelf(here);
+    for (const home of [here, m3]) {
+      fs.rmSync(path.join(bin(home), 'paused.log'));
+      fs.writeFileSync(path.join(bin(home), 'settle.json'), JSON.stringify({ lagAfterPause: true }));
+    }
+    logs = [];
+    expect(runTake({ sources: [clone], dryRun: false }, deps({ settleWaitMs: 0 }))).toBe(EXIT_FAILED);
+    const back = path.join(desk(here), 'proj');
+    expect(fs.existsSync(path.join(back, '.env'))).toBe(false);
+    expect(logs.join('\n')).toContain(
+      "⚠ proj: its own stays beside it in ~/Working/repos/example.com/grp/proj.own/ for now — once Syncthing has settled: vdx take '~/Working/desk/proj'",
+    );
+    for (const home of [here, m3]) {
+      fs.rmSync(path.join(bin(home), 'paused.log'));
+      fs.writeFileSync(path.join(bin(home), 'settle.json'), '{}');
+    }
+    logs = [];
+    expect(take({ sources: [back], group: undefined })).toBe(EXIT_MOVED);
+    expect(fs.readFileSync(path.join(back, '.env'), 'utf8')).toBe('SECRET=1\n');
+    expect(sh(back, 'git log -1 --format=%s')).toBe('own commit');
+    expect(fs.existsSync(`${clone}.own`)).toBe(false);
+    expect(logs.join('\n')).toContain('— stays where it is');
+    // Its link is on both shelves already: nothing pauses for it.
+    for (const home of [here, m3]) expect(pausedLog(home)).toBe('');
   });
 
   it('a branch named with shell syntax goes beside the clone and comes back as a name, run by nobody', () => {

@@ -238,6 +238,7 @@ npm run typecheck
 - `src/move.ts`       — `vdx move`: checks on every machine (Syncthing folders and peers, copies, containers, processes), Syncthing paused for the mv on each, memory path, conversations and trust follow
 - `src/shelf.ts`      — `vdx take` / `vdx shelve`: the desk and the shelf, the clone of a remote, the link's place; the steps on the shelf run on every machine within the pause
 - `src/own.ts`        — a project's own work beside its clone on the shelf (`<place>.own/`), and back
+- `src/settle.ts`     — whether Syncthing on the machines that write a path has settled on it (scanned, indexes exchanged, nothing needed) — the condition for a step one machine makes there
 - `src/report.ts`     — markdown / JSON output
 - `src/index.ts`      — CLI entry
 - `src/mcp-server.ts` — MCP stdio server (9 tools)
