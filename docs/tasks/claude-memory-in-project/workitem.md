@@ -1567,6 +1567,14 @@ infra-hq делает `vdx shelve` второго сам.
       `.own/`, на старом месте — ссылка; тест; выпуск; `reply` на письмо infra-hq `shelve-second-clone-place-taken` с
       версией — ждёт волна 4 infra-hq, после 15.01.2027 (due: 2027-01-15) — 2026-12-04: код, тесты, документы (DL #33);
       выпуск 0.83.0, `reply` — `shelve-second-clone-place-taken-outcome`
+- [ ] Владелец — ссылка на старом месте у `shelve` второго checkout: в 0.83.0 её нет (DL #33; в письме infra-hq — была);
+      сказано владельцу 2026-12-04: «Если вам нужна ссылка — скажите, добавлю», ответа нет — when: слово владельца;
+      check: его ответ в разговоре; «нужна» — `drop` оставляет относительную ссылку на клон полки, тест, выпуск
+- [ ] Бриф nas-info (их — настройка Syncthing станций): на столе m3 новую папку (`zz-vdx-settle-probe`, 2026-12-04
+      23:03 EST) Syncthing не видел ~3 мин — `fswatcher-enabled` true, `fswatcher-delays` 10, `watchError` пуст, `desk`
+      idle с 22:37; увидел после `POST /rest/db/scan`; lft получил за секунды. Причина не выяснена; vdx 0.83.0 сканирует
+      сам и от этого не зависит, но `syncthing-caught-up` и всё, что ждёт наблюдателя, — зависят — when: следующая
+      сессия vdx; check: `/vdm:intercom sent` — письмо nas-info ушло
 
 ## References
 
