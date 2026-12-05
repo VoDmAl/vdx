@@ -941,6 +941,9 @@ Syncthing на паузе, — как `mv` у `vdx move`; `take` — `stash pop`
 git в `✗`. 0.81–0.82.1 #9 не чинят; infra-hq этого в письмах 04.12 не сказано — волна 2 (05–06.12) повторит его на
 каждом `shelve` со своим.
 
+2026-12-04 (сессия intercom): п. 3 — частный случай Sidetrack #14 (письмо infra-hq `move-syncthing-divergence`: после
+волн 1–2 копии на m3 и lft разошлись, переносы остановлены); одна правка закрывает оба.
+
 **Status:** open
 
 ### #10. `vdx shelve`: «.claude/memory did not copy» — в списке своего и папка, и вложенное в неё
@@ -1038,6 +1041,70 @@ not copy — its own stays inside the clone, as it was`. Перенос на m3 
 остаётся, названа, набор цел. 975 тестов. Коммит `f8ea483`, выпуск 0.82.1 (`1ad0634`; 0.82.0 вышел до письма), m3 и
 lft — 0.82.1. На настоящем `node_modules` bookmap (m3, копия в scratchpad, убрана): `diff -rq` — код 2,
 `--no-dereference` — 0. `reply` — `shelve-own-broken-link-outcome`.
+
+### #14. Перенос в паузе: после снятия паузы Syncthing сводит разные копии; `take` теряет `refs/shelf/*` клона полки
+
+**Возникло в:** письмо infra-hq `vdx/move-syncthing-divergence` (2026-12-05 02:00Z, ждёт: переносы стола и полки —
+волна 2b `sparta`, `aitech-znayka-finam-ru`, `mt5.lime.co`, `aitech-multi-bot`, волна 3 17–23.12; кристалл infra-hq
+`projects-to-desk-and-shelf`, их DL #28). Переносы infra-hq остановлены до ответа.
+**Описание** (по письму; что сверено сессией intercom 2026-12-04 — отмечено):
+1. *Копии расходятся.* Волны 1–2 04.12 (19 и 98 проектов: `take`, `take`+`shelve`, `shelve`, `move` в `_local/`; m3 и lft,
+   0.80.0–0.82.1). Когда Syncthing досканировал, на полке и столе — 8 138 `*.sync-conflict-20261204-*`: 7 889 в
+   `git.finam.ru/FTC/finamtrade-modules` (`take`+`shelve` 13:02 EST, клон полки старше проекта на 10 090 коммитов;
+   1 846 изменённых, 1 141 неотслеживаемых), 17 — `.claude/settings*.json` на столе у каждого `take` (17:37), 228 — клоны
+   полки после `shelve` второй волны (20:34–20:37). У 30 клонов копии внутри `.git` (`logs/HEAD`, `ORIG_HEAD`,
+   `refs/remotes/…`, у `options-maker/smart-delta-front` — `objects/pack/pack-5d777121…` `.pack` и `.idx`).
+   `gitlab.finam.ru/aitech/ktalk-summary` (`take`+`shelve` 17:22): 20 отслеживаемых файлов удалены без конфликта — на m3
+   сверено (`git status`: 20 ` D`, 68 `??`, 72 копии конфликтов); проба infra-hq: в коммите проекта `69fa790` этих файлов
+   нет, в прежнем клоне полки (`1fa62990`) и в `HEAD` после сброса на ветку сервера — есть, с тем же blob.
+   Где расходится (сверено по коду): в паузе на каждой машине — только `mv`, `rm -rf` второго клона и ссылка
+   (`linkScript`, `cli/src/move.ts`). `prepare` (`keepRefs` — `git fetch` в проект; игнорируемое второго клона — рядом) —
+   на этой машине до паузы, и Syncthing после него не ждут (`cli/src/move.ts`, цикл `mv.prepare()` перед паузой;
+   `syncthing-caught-up` — только в плане, до `prepare`). `finish` (`keepOwn` у `shelve` — сброс клона на ветку сервера,
+   своё в `.own/`; `restoreOwn` у `take`) и путь памяти в `.claude/settings.local.json` — на этой машине после `resume`.
+   Файлы одного пути на двух машинах без общей истории: одно содержимое — Syncthing сводит без копии (тест DL #28),
+   разное — конфликт, побеждает новее; удаление без конфликта у `ktalk-summary` — догадка infra-hq (на m3 файл совпал с
+   прежней версией в индексе — «не изменился», на lft его нет — «удалён»), механизм не проверен.
+2. *`take` теряет ссылки клона полки.* `missingRefs` (`cli/src/shelf.ts`) берёт только `refs/heads`, `refs/remotes`,
+   `refs/tags`; файлы `.git`, которых git не знает, не смотрит никто. Клоны, разобранные nas-info 22.11
+   (`shelf-unstick.sh`, 22 клона) и infra-hq 04.12, держат своё в `refs/shelf/was/<дата>/…` и `.git/shelf-was-<дата>*`
+   (патч незакоммиченного, архив неотслеживаемого). 04.12 так ушли `refs/shelf/was/2026-11-22/*` и патчи
+   `finamtrade-modules` (845 050 Б) и `ktalk-summary` (139 906 Б); их держит restic `repos` от 22.11. Сверено:
+   `git.finam.ru/WT/sparta` на полке m3 — 31 ссылка `refs/shelf`, `.git/shelf-was-2026-12-04.patch` и `-untracked.tgz`.
+Что нужно (письмо): (1) копии на всех машинах профиля одинаковы байт в байт до снятия паузы (или переносит одна машина,
+остальные получают); тест — `take`+`shelve` проекта, на месте которого клон того же remote, старше: после паузы и скана
+ни одной копии конфликта, `git status` клона чистый на обеих. (2) `take`: ссылки клона полки, которых нет в проекте, —
+все пространства (`refs/shelf/*` и прочие) и файлы `.git`, которых git не знает (`shelf-was-*`), — в
+`<место>.own/<дата> second clone/`, или бандл `--all` клона туда же; тест — клон с `refs/shelf/was/…` и
+`.git/shelf-was-x.patch`. (3) Разбор 112 перенесённых infra-hq делает сам (копии конфликтов — в
+`<место>.own/2026-12-04 sync-conflicts/`, пропавшие отслеживаемые — из `HEAD`); ход лучше — сказать.
+К (1), наблюдение сессии intercom: `mv`, `rm`, `ln -s` в паузе дают на каждой машине одно и то же, шаги git — нет
+(`logs/HEAD`, индекс со stat, паки — разные байты). Поэтому git и правки файлов — до паузы, на старом месте, и потом
+ждать `syncthing-caught-up` на всех машинах профиля; после `resume` — тоже только после него. Это набросок Sidetrack #9,
+расширенный на `prepare`, `restoreOwn` и путь памяти. К (3) — infra-hq письмом 2026-12-04 (`move-syncthing-divergence-cleanup-note`):
+разбор — на одной машине после `syncthing-caught-up` на обеих; клонам с копиями в `objects/pack` — `git fsck` на обеих.
+Итог — `reply` на письмо infra-hq: версия.
+
+**Status:** open
+
+### #15. `vdx shelve` второго checkout, когда его место на полке занято клоном того же репо
+
+**Возникло в:** письмо infra-hq `vdx/shelve-second-clone-place-taken` (2026-12-05 01:18Z; не срочно — один проект,
+ждёт до снятия старых корней, волна 4 infra-hq после 15.01.2027).
+**Описание:** `vdx shelve ~/PhpstormProjects/git.vorobyev.name/compliance-lifesaver` (0.82.1, m3, 04.12 17:32 EST)
+поставил клон на `/Volumes/Working/repos/git.vorobyev.name/compliance-lifesaver`. Второй checkout того же репо,
+`~/PhpstormProjects/git.vorobyev.name/finra-compliance-lifesaver`: `shelve --dry-run` — «… on the shelf is taken by a
+clone of it — nothing moved» (DL #28: занято клоном — отказ). Своё у второго (по письму): 6 файлов `.idea/` в индексе
+(`A`), коммитов не на сервере и stash нет, `HEAD` = `origin/master` = `c50027b`; игнорируемое — `vendor`,
+`.idea/workspace.xml`. У `take` на тот же случай ход есть с 0.82.0 (DL #30), у `shelve` — нет.
+Что нужно (письмо): `shelve` второго при занятом месте — ссылки, которых нет у клона полки, — в его
+`refs/vdx-second-clone/<дата>/`; своё (незакоммиченное, индекс, неотслеживаемое, игнорируемое) — в
+`<место>.own/<дата> shelve <имя второго>/`, как у обычного `shelve`; на старом месте — ссылка на клон полки. Тест — второй
+checkout с файлом в индексе и игнорируемым `vendor`, место занято клоном того же remote. Шаги git — по правилу, что
+выберет Sidetrack #14. Ход или отказ с другим путём — решение основной сессии. Итог — `reply` на письмо: версия; потом
+infra-hq делает `vdx shelve` второго сам.
+
+**Status:** open
 
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
@@ -1377,7 +1444,8 @@ lft — 0.82.1. На настоящем `node_modules` bookmap (m3, копия �
       у nas-info
 - [ ] Владелец: брать ли Sidetrack #9 до волны 2 infra-hq (05–06.12) и писать ли infra-hq, что 0.82.1 его не чинит —
       мой вопрос 2026-12-04 «Беру #9 здесь?» без ответа (владелец дал #12, #13); план — набросок в карточке #9
-      (due: 2026-12-05)
+      (due: 2026-12-05) — 2026-12-04: infra-hq сам остановил переносы до ответа на `move-syncthing-divergence`
+      (Sidetrack #14, он включает п. 3 #9)
 - [ ] Sidetrack #9: `vdx shelve` — stderr git у ✗, итоговая строка, своё убирать на каждой машине папки, пока
       Syncthing на паузе; `take` — `stash pop`, когда неотслеживаемое уже на месте; итог — письмом infra-hq
       `--reply-to infra-hq/shelve-verdict-line-1128-outcome`
@@ -1399,6 +1467,14 @@ lft — 0.82.1. На настоящем `node_modules` bookmap (m3, копия �
       волна 2 infra-hq (47 `shelve`, у многих `node_modules`) ждёт её (due: 2026-12-05) — 2026-12-04: код и тесты,
       выпуск 0.82.1 (`1ad0634`; 0.82.0 вышел раньше), m3 и lft — 0.82.1; `reply` —
       `infra-hq/shelve-own-broken-link-outcome`; мяч — infra-hq (bookmap, волна 2)
+- [ ] см. Sidetrack #14 — перенос: копии на машинах одинаковы до снятия паузы (git и правки файлов — до паузы с
+      ожиданием `syncthing-caught-up` на всех машинах, или после него), закрывает и п. 3 Sidetrack #9; `take` — все
+      пространства ссылок и неизвестные git файлы `.git` клона полки; тесты из письма; выпуск; `reply` на письмо
+      infra-hq `move-syncthing-divergence` с версией — стоят волна 2b, `aitech-multi-bot` и волна 3 infra-hq
+      17–23.12 (due: 2026-12-17)
+- [ ] см. Sidetrack #15 — `shelve` второго checkout при занятом месте: ссылки — в `refs/vdx-second-clone/`, своё — в
+      `.own/`, на старом месте — ссылка; тест; выпуск; `reply` на письмо infra-hq `shelve-second-clone-place-taken` с
+      версией — ждёт волна 4 infra-hq, после 15.01.2027 (due: 2027-01-15)
 
 ## References
 

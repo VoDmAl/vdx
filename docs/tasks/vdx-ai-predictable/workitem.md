@@ -5,7 +5,7 @@ description: "Чтобы человек знал заранее, что сдел
 status: in-progress
 session-type: prd-prep
 created: 2026-10-30
-last-updated: 2026-11-30
+last-updated: 2026-12-04
 relates-to: ["[[vdx-ai/workitem|vdx-ai]]", "[[focused-topic/workitem|focused-topic]]"]
 ---
 
@@ -1654,6 +1654,20 @@ the last one»), а в терминале голый `vdx ai` может спе�
 это отказ с ключом (как `--no-input`, DL #29), и HQ-шаг штаба тогда упадёт, а не задвоится.
 **Status:** open — работа основной сессии vdx, выпуском CLI; ответ штабу ушёл (`reply`), пересмотр штаба 2026-12-14
 
+### #29. `vdx ai --list --json` идёт 10–17 с: каждый транскрипт проекта читается целиком
+
+**Возникло в:** письмо echelon `vdx/desk-take-echelon-mcp-yaml-0412-outcome-outcome-2` (2026-12-04): `echelon moved` берёт
+тему фокус-сессии очереди из `vdx ai <root> --list --json` и ждёт его до 45 с раз в день на машину (`VDX_LIST_S`,
+`runtime/echelon/moved.py`); их замер 04.12 — lft 17,5 с, m3 10 с. Мяч — vdx, «если признаёте дефектом, без срока».
+**Описание:** замер сессии intercom 2026-12-04, m3, vdx 0.82.1, `vdx ai '/Users/vdm/AI Projects/echelon' --list --json`:
+10,8 с (user 7,3 с), JSON 492 КБ — 3 агента, 229 разговоров; у проекта 415 транскриптов, 1,5 ГБ. Профиль
+(`NODE_OPTIONS=--cpu-prof`) из 10,3 с: `readConversation` (`cli/src/conversations.ts`) — 5,6 с своего времени,
+`readFileUtf8` — 2,0 с, `spawnSync` — 2,4 с (tmux, ssh на lft), остальное — доли процента. Значит, около трёх
+четвертей — разбор каждого транскрипта целиком. Тот же список ждёт человек у простого `vdx ai` и `--dry-run`. Ход —
+решение основной сессии: кеш по (путь, размер, mtime) или чтение начала и хвоста файла для полей строки. echelon
+нужны только агенты (тема focused-сессии); отдельный ключ без разговоров — тоже вариант.
+**Status:** open — признан дефектом в ответе echelon; работа основной сессии, выпуском CLI, срока нет
+
 ## Next actions
 
 - [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
@@ -2025,6 +2039,9 @@ the last one»), а в терминале голый `vdx ai` может спе�
 - [ ] Sidetrack #28: `vdx ai` в проекте с живыми focused-сессиями печатает их темы до запуска (`--detach` тоже);
       решить, останавливать ли `--detach` до флага. Выпуском CLI; после выпуска — строка штабу infra-hq в цепочку
       `focused-start-shows-live-topics` (пересмотр штаба 2026-12-14)
+- [ ] Sidetrack #29: `vdx ai --list` (и `--json`) не читает каждый транскрипт целиком — 10,8 с на m3 у echelon;
+      выпуском CLI, срока нет; после выпуска — строка echelon в цепочку `desk-take-echelon-mcp-yaml-0412` (их
+      `VDX_LIST_S = 45` в `runtime/echelon/moved.py` можно снизить); check: тот же замер на m3 и lft
 
 ## References
 
