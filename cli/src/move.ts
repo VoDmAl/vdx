@@ -123,10 +123,20 @@ export interface Planned {
   finish?: () => boolean;
   /** What `finish` leaves undone when Syncthing does not settle, and the command that does it later. */
   finishLater?: string;
+  /**
+   * What `finish` writes on this machine besides the new place (`<place>.own/`): Syncthing here scans it with the new
+   * place, and the other machines have it, before the command ends (Sidetrack #18).
+   */
+  finishWrites?: string[];
   /** false: the memory path stays as it is (`vdx shelve`: the shelf is an archive; the next take sets it). */
   fixMemory?: boolean;
   /** After the questions, before the pause, on this machine: its undo, or null — failed and said, nothing moves. */
   prepare?: () => (() => void) | null;
+  /**
+   * What `prepare` writes on this machine besides the old place (`<clone>.own/`, the clone a second checkout leaves its
+   * refs in): settled with the old places before the pause (Sidetrack #18).
+   */
+  prepareWrites?: string[];
 }
 
 /**
@@ -262,6 +272,20 @@ export function settleDepsOf(deps: MoveDeps): SettleDeps {
     ...(deps.settleWaitMs !== undefined ? { waitMs: deps.settleWaitMs } : {}),
     known: new Map(),
   };
+}
+
+/**
+ * After this machine's own steps — its own beside a clone or back from beside it, a clone onto the server branch, the
+ * memory path: Syncthing scans where they wrote, here and on each machine with the path, and the others have it
+ * (Sidetrack #18). false — not settled, said.
+ */
+export function carried(spots: Spot[], settling: SettleDeps, deps: MoveDeps): boolean {
+  if (!spots.length) return true;
+  const what = [...new Set(spots.map((s) => tilde(s.path, deps.home)))].join(', ');
+  const done = settle(spots, what, settling);
+  if (done.ok) return true;
+  deps.log(`⚠ Syncthing has not carried what this machine wrote in ${what} to the others: ${done.why}`);
+  return false;
 }
 
 function runOn(m: Machine, script: string, deps: MoveDeps): Ran {
@@ -625,11 +649,8 @@ function worktreeGroups(moves: Planned[]): Map<string, Set<string>> {
       continue;
     }
     if (st.isFile()) {
-      const m = /^gitdir:\s*(.+)$/m.exec(read(dotGit) ?? '');
-      const admin = m ? path.resolve(mv.from, m[1]!.trim()) : null;
-      if (!admin || path.basename(path.dirname(admin)) !== 'worktrees') continue;
-      const gitDir = path.dirname(path.dirname(admin));
-      add(realish(path.basename(gitDir) === '.git' ? path.dirname(gitDir) : gitDir), mv.from);
+      const main = worktreeMain(mv.from);
+      if (main) add(main, mv.from);
     } else if (st.isDirectory()) {
       let names: string[];
       try {
@@ -645,6 +666,26 @@ function worktreeGroups(moves: Planned[]): Map<string, Set<string>> {
     }
   }
   return groups;
+}
+
+/**
+ * The main repository of a linked worktree — its `.git` is a file naming `<main>/.git/worktrees/<name>`; null — the
+ * folder is no worktree (a main repository, a submodule, no git).
+ */
+export function worktreeMain(dir: string): string | null {
+  const dotGit = path.join(dir, '.git');
+  let text: string;
+  try {
+    if (!fs.statSync(dotGit).isFile()) return null;
+    text = fs.readFileSync(dotGit, 'utf8');
+  } catch {
+    return null;
+  }
+  const m = /^gitdir:\s*(.+)$/m.exec(text);
+  const admin = m ? path.resolve(dir, m[1]!.trim()) : null;
+  if (!admin || path.basename(path.dirname(admin)) !== 'worktrees') return null;
+  const gitDir = path.dirname(path.dirname(admin));
+  return realish(path.basename(gitDir) === '.git' ? path.dirname(gitDir) : gitDir);
 }
 
 /** Where `p` is once the moves are done: under a moved folder, its new place; else where it was. */
@@ -1069,8 +1110,16 @@ export function carryOut(
   }
   // Again once the sessions are closed and the prepared steps made: the copies are one version on every machine that
   // moves them when the pause starts, so each mv makes the same thing everywhere. A folder that goes is deleted on
-  // each machine: its copies need not be one version.
-  const before = settle(toMove, what, settling);
+  // each machine: its copies need not be one version. What the prepared steps wrote beside the old places — scanned
+  // here and on every machine with it: Syncthing may not watch that folder here (Sidetrack #18).
+  const prepared = [...new Set(moves.flatMap((mv, i) => (undos.has(i) ? (mv.prepareWrites ?? []) : [])))].map(
+    (p): Spot => ({ path: p, machines }),
+  );
+  const before = settle(
+    [...toMove, ...prepared],
+    [what, ...prepared.map((s) => tilde(s.path, home))].filter(Boolean).join(', '),
+    settling,
+  );
   if (!before.ok) {
     log(`✗ Syncthing has not settled the folder(s) to move: ${before.why} — their copies may differ`);
     undoPrepared();
@@ -1267,12 +1316,21 @@ export function carryOut(
     shelfFailed = true;
     log(`⚠ Syncthing has not settled the moved folder(s): ${after.why}`);
   }
+  // Where this machine wrote alone after the pause: scanned and carried before the command ends.
+  const wrote: Spot[] = [];
+  const wroteIn = (i: number, extra: string[] = []) => {
+    const mv = moves[i]!;
+    wrote.push({ path: mv.to, machines: mv.stay ? machines : mvOn(i) }, ...extra.map((p) => ({ path: p, machines })));
+  };
   for (const [i, mv] of moves.entries()) {
     const plan = plans[i]!;
     // What the project keeps beside it on the shelf, before the memory path is read: vdx take brings back
     // settings.local.json and an ignored .claude/memory/ first.
     if (later.has(i) && mv.finish) log(`⚠ ${mv.name}: ${mv.finishLater ?? 'its own steps are not done'}`);
-    else if (mv.finish && !mv.finish()) shelfFailed = true;
+    else if (mv.finish) {
+      if (!mv.finish()) shelfFailed = true;
+      wroteIn(i, mv.finishWrites);
+    }
     if (mv.stay) continue;
     // What Claude Code files by the path. The conversations first: without a memory path
     // set, `vdx doctor --fix` would not take them along.
@@ -1304,6 +1362,7 @@ export function carryOut(
             personalHosts: personalHosts(environment.git?.personal_hosts),
           });
           for (const line of fixed) if (!line.startsWith('sessions of this project')) log(`  ${line}`);
+          wroteIn(i);
         }
         log(`  memory: ${describeMemory(memoryState(mv.to, ctx), ctx)}`);
         if (settingsChanged(mv.to)) log('  commit .claude/settings.json with the project: the memory path in it moved');
@@ -1332,6 +1391,10 @@ export function carryOut(
     zoxideOn([...probes.keys()], mv, probes, deps);
     for (const h of hooks) runHook(h, mv, deps);
   }
+  // Before the sessions start again — one on another machine reads the memory path there — and before the command
+  // says it is done: a folder Syncthing does not watch here (the shelf on m3) shows this machine's writes to the
+  // others only at its next full rescan, a day later (infra-hq `settle-after-own-unscanned`, Sidetrack #18).
+  if (!carried(wrote, settling, deps)) shelfFailed = true;
 
   startAgain((x) => moves[x.project]!.to);
   return shelfFailed ? EXIT_FAILED : EXIT_MOVED;

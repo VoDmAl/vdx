@@ -570,18 +570,24 @@ what both machines wrote: sync-conflict copies, files back from the other machin
 the old place is settled before the questions (a busy Syncthing, a rescan after the
 last pause, is waited for while the sessions still run) and again once they are
 closed; the new place after the pause, before this machine's own steps there (the
-memory path, vdx shelve's own beside the clone, what vdx take brings back). Each
-machine's Syncthing is asked over its REST API, at the address and with the key its
-syncthing cli has. Not settled within 15 minutes: before the pause nothing moves;
-after it those steps are left and named, each with the command that does them later.
-Several projects in one command wait once.
+memory path, vdx shelve's own beside the clone, what vdx take brings back). What this
+machine alone wrote is scanned and settled too, on every machine that has its folder
+(0.83.1): beside the old places before the pause (a second clone's files beside it, the
+clone a second checkout leaves its refs in), and once its own steps after the pause are
+made — the new place and <place>.own/ — before the command ends and the sessions start
+again: a folder Syncthing does not watch on a machine shows that machine's writes to the
+others only at its next full rescan. Each machine's Syncthing is asked over its REST API,
+at the address and with the key its syncthing cli has. Not settled within 15 minutes:
+before the pause nothing moves; after it those steps are left and named, each with the
+command that does them later, and what was written and not yet carried is named. Several
+projects in one command wait once.
 
   --dry-run     print the plan — what moves where, the Syncthing case and pauses, peers, copies,
                 sessions, processes; move nothing
 
 Exit codes: 0 moved; 2 usage or profile error; 3 refused by a check, nothing moved;
 4 a step failed — what was moved is put back where it could be, and named; or Syncthing
-did not settle after the pause, and the steps left are named.
+did not settle after the pause, and the steps left, or what is not yet carried, are named.
 `,
     bools: ['dry-run'],
     positionals: 64,
@@ -602,12 +608,15 @@ clone of its origin on the shelf (found by the remote, host and path, not by its
 when nothing in it is its own (commits no remote branch has, uncommitted files, stashes),
 the link takes its place — its refs the project lacks, in every namespace (branches local
 and remote whose tip no ref of the project reaches; tags, refs/shelf/... and others the
-project does not have as they are), go into the project first, under
+project does not have as they are, a HEAD among them — only a remote's HEAD stays), go
+into the project first, under
 refs/vdx-second-clone/<date>/; files git ignores that Syncthing carries (.env and the like),
 and what lies at the top of its .git that is not git's own (a patch, a conflict copy), go
 beside it, into <place>.own/<date> second clone/ (the latter in git/), and what Syncthing
 does not carry (node_modules) goes with it; else it is named and left, and no link is made. No such clone —
 <shelf>/<host>/<path from the remote>. A project without origin lives on the desk only. A
+worktree gets no link: the link at its repository's place is its main project's, taken
+in the same command or before (0.83.1). A
 project of the desk taken again: its link follows it (--in another group), or is made
 where it is missing. A project taken from the shelf gets back what vdx shelve kept beside
 it — its branches, stashes, uncommitted work and ignored files — once Syncthing has settled
@@ -633,8 +642,8 @@ link to it there, else at <shelf>/<host>/<path from the remote>. It is vdx move 
 machine of the profile, its checks, the pause of the Syncthing folders, the memory path,
 the conversations, the trust, zoxide, move.after; the link goes on every machine that has
 it, while the folders are paused, and comes back if the move fails. A project without
-origin is refused — it lives on the desk; a place taken by a clone of another repository
-is refused, with its path. The shelf stays a mirror of the server: what is the project's
+origin is refused — it lives on the desk; so is a worktree — the shelf keeps clones
+(0.83.1); a place taken by a clone of another repository is refused, with its path. The shelf stays a mirror of the server: what is the project's
 own — branches with commits no remote branch has, stashes, uncommitted and untracked
 files (git stash -u), files git ignores that Syncthing carries (.env, an ignored
 .claude/memory/) — goes beside the clone into <place>.own/<date> shelve/ (work.bundle,

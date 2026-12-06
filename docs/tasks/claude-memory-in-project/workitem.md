@@ -5,7 +5,7 @@ description: "Держит память агента в папке проект�
 status: in-progress
 session-type: prd-prep
 created: 2026-10-22
-last-updated: 2026-12-04
+last-updated: 2026-12-06
 ---
 
 # Память Claude внутри проекта
@@ -778,8 +778,9 @@ Syncthing ещё не видел перенос.
 `.gitstatus.*` (временные gitstatus), `index.lock`.
 **Context:** DL #30 сверял только `refs/heads`, `refs/remotes`, `refs/tags`.
 **Why:** чего git проекта не знает, после `rm -rf` клона нет нигде, кроме restic.
-**Implication:** `missingRefs` — все ссылки, кроме `refs/stash` (stash — своё, клон не заменяется) и `*/HEAD`;
-коммит — по достижимости из ссылок проекта, прочее — тот же объект под тем же именем. Верх `.git`, кроме имён git
+**Implication:** `missingRefs` — все ссылки, кроме `refs/stash` (stash — своё, клон не заменяется) и `HEAD` remote'а
+(`refs/remotes/*/HEAD`; в 0.83.0 шаблон `*/HEAD` пропускал и `refs/shelf/was/<дата>/HEAD` — Sidetrack #17, исправлено
+2026-12-06); коммит — по достижимости из ссылок проекта, прочее — тот же объект под тем же именем. Верх `.git`, кроме имён git
 (gitrepository-layout и временные файлы операций), `*.lock` и `.gitstatus.*`, — в `<клон>.own/<дата> second clone/git/`,
 `state.json` называет их; `take` их не возвращает (набор второго клона).
 
@@ -801,6 +802,42 @@ stash'и — ссылками `refs/vdx-own/stash/<n>`, отделённый `HE
 `README`: как вернуть из ссылок клона). В паузе — `rm -rf` второго на каждой машине, где он есть; папка полки не
 паузится. Разговоры и zoxide — к клону полки. Перенос не состоялся — ссылки из клона убираются, набор удаляется,
 stash возвращается (`stash pop --index`). `take` набор не возвращает — его своё из другого checkout.
+
+### #34 / 2026-12-06 / worktree: ссылки полки нет, `shelve` worktree — отказ
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** письмо infra-hq `take-worktrees-one-shelf-link` (Sidetrack #16): `take` `limeflow` и шести worktree
+одной командой `--dry-run` на 0.83.0 — у всех семи ссылка на одно место полки. `takeLink` брал место по origin, а
+origin worktree — общий с основным; занятость — только `lstat` диска.
+**Context:** полка знает проект стола одной ссылкой на место его репо (DL #26); worktree — не клон, его `.git` — файл,
+`<основной>/.git/worktrees/<имя>`.
+**Why:** место на полке — одного репо, а репо у worktree и основного одно: ссылка — основного. Ссылка на worktree
+вела бы `shelve` основного не туда и терялась бы со снятием worktree.
+**Implication:** `worktreeMain` (`move.ts`, общая с `worktreeGroups`) — основной по `.git`-файлу. `take` worktree — без
+ссылки, строка «a worktree of <основной> — the link on the shelf is the main project's», в той же команде или позже;
+связи worktree после `mv` чинит `git worktree repair`, как у `vdx move`. `shelve` worktree — отказ кодом 2 с командой
+`git worktree remove`: на полке он занял бы место репо как клон (тот же `.git`-файл — `scanShelf` счёл бы его клоном
+без origin) — найдено попутно, в письме не было.
+
+### #35 / 2026-12-06 / Что машина записала одна, — скан и сход до конца команды
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** письмо infra-hq `settle-after-own-unscanned` (Sidetrack #18): на 0.83.0 `shelve` `mt5.lime.co` — `.own`
+на m3 через 8 мин не в базе Syncthing m3 и не на lft; у `repos` на m3 наблюдатель выключен, пересчёт раз в сутки.
+После `POST /rest/db/scan` пути — на lft за минуту. DL #31 ждал схода до шагов одной машины, после — нет.
+**Context:** шаги одной машины: до паузы — `prepare` (`keepBeside` второго клона — в `<клон>.own/`, второй checkout —
+ссылки в клон полки и набор в `<клон>.own/`); после паузы — `finish` (`keepOwn` — `<место>.own/` и сброс клона,
+`restoreOwn` — проект и `<место>.own/`) и путь памяти (`.claude/` проекта).
+**Why:** Syncthing без наблюдателя видит свою запись только при полном пересчёте: до него другие машины её не
+получают, а `syncthing-caught-up` у обеих — «догнал».
+**Implication:** `Planned.prepareWrites` — в сход до паузы, со старыми местами, на всех машинах профиля; не сошлось —
+подготовка отменяется, как у DL #31. `Planned.finishWrites` и новое место, где прошли `finish` или путь памяти, —
+`carried` после этих шагов, до перезапуска сессий (сессия на другой машине читает путь памяти там); новое место — среди
+машин, что его переносили (получатель целиком ждал бы всю папку), `.own/` — среди всех. Клон на полке со своим
+(`shelve` на месте) — так же. Не сошлось за 15 мин — строка «⚠ Syncthing has not carried what this machine wrote in
+<пути> to the others: <почему>», код 4. Шаги не откатываются: записанное уже в индексе этой машины (скан прошёл).
 
 ## Sidetracks
 
@@ -1202,7 +1239,8 @@ limeflow-metabase limeflow-unleash-https limeflow-967-invites limeflow-967-defau
 проекта с двумя worktree одной командой: на полке одна ссылка — на основной, worktree на столе, `git worktree list` в
 основном — новые пути. (2) worktree, взятый отдельно после основного: ссылка полки уже ведёт на основной — не трогать.
 Итог — `reply` на письмо infra-hq: версия; после выпуска infra-hq делает тот же `take` семи папок.
-**Status:** open — работа основной сессии, выпуском CLI; ждёт перенос `limeflow` (волна 3 infra-hq, 17–23.12)
+**Status:** open — 2026-12-06: код и тесты (DL #34) — тест «одной командой»: одна ссылка, на основной, `git worktree list`
+— новые места; «worktree после основного»: ссылка та же, `shelve` worktree — отказ. Открыто: выпуск 0.83.1, `reply`
 
 ### #17. `take` не уносит из клона полки ссылку, чьё имя кончается на `/HEAD`
 
@@ -1221,7 +1259,9 @@ remote ловит любое пространство. Та же оговорк�
 Что нужно (письмо): пропускать только `refs/remotes/*/HEAD`; тест — второй клон со ссылкой `refs/shelf/was/x/HEAD` на
 коммит, которого нет в проекте: после `take` она в `refs/vdx-second-clone/<дата>/shelf/was/x/HEAD`.
 Итог — `reply` на `take-skips-any-head-ref`: версия.
-**Status:** open — работа основной сессии, выпуском CLI; срока нет
+**Status:** open — 2026-12-06: `case` — `(refs/remotes/*/HEAD|refs/stash)`, DL #32 поправлен; тест второго клона —
+`refs/shelf/was/2026-11-22/HEAD` уходит в `refs/vdx-second-clone/<дата>/shelf/was/2026-11-22/HEAD`, `origin/HEAD` — нет.
+Открыто: выпуск 0.83.1, `reply`
 
 ### #18. После шагов одной машины (`keepOwn`, сброс клона, путь памяти) Syncthing без слежения не видит записанного
 
@@ -1241,7 +1281,9 @@ remote ловит любое пространство. Та же оговорк�
 и сход по ним, прежде чем команда скажет «готово». Тест — полка без слежения, `shelve` со своим: после выхода `.own`
 есть в базе Syncthing этой машины и на второй. Включить слежение на полке m3 — вопрос nas-info, не vdx.
 Итог — `reply` на письмо infra-hq: версия.
-**Status:** open — работа основной сессии, выпуском CLI; срока нет
+**Status:** open — 2026-12-06: код и тесты (DL #35) — `shelve` со своим: `.own` в сканах обеих машин; m3 не получил —
+⚠ и код 4; сканы `.own` у `prepare` второго клона и второго checkout, у `shelve` клона на полке. Открыто: выпуск
+0.83.1, `reply`
 
 ## Next actions
 - [x] DL #25: выпуск 0.64.0 с путями zoxide в `vdx move` — 2026-11-20 (`2ccb994`, выпуск `d7065a7`, m3 и lft — 0.64.0);
@@ -1639,6 +1681,11 @@ remote ловит любое пространство. Та же оговорк�
 - [ ] Sidetrack #18: после шагов одной машины — скан тронутых путей (клон, `.own/`, `.claude/`) и сход, потом «готово»;
       тест — полка без слежения; выпуск; `reply` на письмо infra-hq `settle-after-own-unscanned` с версией. Попутно в бриф
       nas-info выше: у `repos` на m3 слежение выключено, пересчёт раз в сутки (по письму infra-hq 05.12)
+- [ ] Выпуск 0.83.1 (patch) — Sidetracks #16–#18: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish patch`
+      владельцу (в своём терминале), потом m3 и lft — `npm update -g --prefer-online @vodmal/vdx-cli`, по одной;
+      HANDOFF — строка CLI; потом `reply` на три письма infra-hq — `take-worktrees-one-shelf-link` (и что `shelve`
+      worktree — отказ), `take-skips-any-head-ref`, `settle-after-own-unscanned` — when: коммит в `main` после CI;
+      check: `npm view @vodmal/vdx-cli version` — 0.83.1, `vdx --version` на m3 и `ssh lft vdx --version`
 
 ## References
 

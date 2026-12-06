@@ -17,6 +17,7 @@ import {
   unknownGitEntries,
 } from './own.ts';
 import {
+  carried,
   carryOut,
   EXIT_FAILED,
   EXIT_MOVED,
@@ -32,8 +33,9 @@ import {
   type ShelfSteps,
   tilde,
   within,
+  worktreeMain,
 } from './move.ts';
-import { settle } from './settle.ts';
+import { settle, type Spot } from './settle.ts';
 
 /**
  * `vdx take` and `vdx shelve` — a project from the shelf (every clone, by `<host>/<path from the remote>`) onto
@@ -226,8 +228,9 @@ const SECOND_CLONE_REFS = 'refs/vdx-second-clone';
 /**
  * The second clone's refs the project lacks, in every namespace (claude-memory-in-project DL #30, #32): a ref to a
  * commit no ref of the project reaches; a tag, or a ref to anything but a commit, the project does not have as it is.
- * Not `refs/stash` (a clone with stash entries is its own, never replaced) nor a remote's `HEAD`. null — git could
- * not tell.
+ * Not `refs/stash` (a clone with stash entries is its own, never replaced) nor a remote's `HEAD`
+ * (`refs/remotes/<remote>/HEAD`); a `HEAD` in any other namespace goes, as `refs/shelf/was/<date>/HEAD` (infra-hq
+ * `take-skips-any-head-ref`, Sidetrack #17). null — git could not tell.
  * `finamtrade-modules` lost 14 server branches, a tag and its master with the clone, `ktalk-summary` its
  * `refs/shelf/was/*`.
  */
@@ -241,7 +244,7 @@ function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | nu
       'printf "%s\\n" "$refs" | while read -r sha type ref; do',
       '  [ -n "$ref" ] || continue',
       '  case "$ref" in',
-      '    (*/HEAD|refs/stash) ;;',
+      '    (refs/remotes/*/HEAD|refs/stash) ;;',
       `    (refs/tags/*) ${exact};;`,
       `    (*) if [ "$type" != commit ]; then ${exact}`,
       `        elif git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :`,
@@ -355,6 +358,7 @@ function takeLink(
           : ''
       }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
     );
+    if (own.carried.length || extras.length) planned.prepareWrites = [`${clone}${OWN_SUFFIX}`];
     if (missing.length || own.carried.length || extras.length)
       planned.prepare = () => {
         const undoRefs = missing.length ? keepRefs(clone, root, missing, deps) : () => {};
@@ -453,9 +457,14 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
       notes,
       ...(to === root ? { stay: true } : {}),
     };
-    const url = projectOrigin(root, deps);
+    // A worktree: the shelf's link at its repository's place is its main project's (infra-hq
+    // `take-worktrees-one-shelf-link`, Sidetrack #16).
+    const main = worktreeMain(root);
+    const url = main ? null : projectOrigin(root, deps);
     const remote = url ? keyOf(url) : null;
-    if (!url) notes.push('no origin — it lives on the desk only, the shelf gets no link');
+    if (main)
+      notes.push(`a worktree of ${tilde(main, home)} — the link on the shelf is the main project's; none for it`);
+    else if (!url) notes.push('no origin — it lives on the desk only, the shelf gets no link');
     else if (!remote) notes.push(`origin ${url} names no host and path — no link on the shelf`);
     else if (!fs.existsSync(places.shelf)) notes.push(`the shelf ${tilde(places.shelf, home)} is not here — no link`);
     else {
@@ -471,6 +480,7 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
         `its own, kept beside it by vdx shelve in ${path.basename(place)}${OWN_SUFFIX}/, comes back ${planned.stay ? 'into it' : 'after the move'}, once Syncthing has settled`,
       );
       planned.finish = () => said(restoreOwn(to, place, deps), deps);
+      planned.finishWrites = [`${place}${OWN_SUFFIX}`];
       planned.finishLater = `its own stays beside it in ${tilde(place, home)}${OWN_SUFFIX}/ for now — once Syncthing has settled: vdx take ${shellQuote(tilde(to, home))}`;
     }
     if (within(root, places.shelf)) {
@@ -524,6 +534,14 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
           root,
           line: `${tilde(root, home)} is on the shelf already — ⚠ its own: ${mine.join(', ')} — beside it in ${path.basename(root)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch; nothing moves`,
         });
+      continue;
+    }
+    // A worktree on the shelf would hold its repository's place as if it were a clone.
+    const main = worktreeMain(root);
+    if (main) {
+      refusals.push(
+        `${tilde(root, home)}: a worktree of ${tilde(main, home)} — the shelf keeps clones, not worktrees; once its work is committed: git -C ${shellQuote(tilde(main, home))} worktree remove ${shellQuote(tilde(root, home))}`,
+      );
       continue;
     }
     const url = projectOrigin(root, deps);
@@ -596,6 +614,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       ...(mine.length
         ? {
             finish: () => said(keepOwn(to, deps.today, deps, own), deps),
+            finishWrites: [`${to}${OWN_SUFFIX}`],
             finishLater: `its own stays inside the clone for now — once Syncthing has settled: vdx shelve ${shellQuote(tilde(to, home))}`,
           }
         : {}),
@@ -621,6 +640,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   // One machine's steps in a clone the other machines have too: once Syncthing on them all settled on it (DL #31).
   const machines = profileMachines(environment, deps.env);
   const settling = settleDepsOf(deps);
+  const wrote: Spot[] = [];
   for (const p of inPlace) {
     log(`${path.basename(p.root)}:`);
     const settled = settle([{ path: p.root, machines }], tilde(p.root, home), settling);
@@ -632,7 +652,10 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       continue;
     }
     if (!said(keepOwn(p.root, deps.today, deps), deps)) code = EXIT_FAILED;
+    wrote.push({ path: p.root, machines }, { path: `${p.root}${OWN_SUFFIX}`, machines });
   }
+  // What keepOwn wrote here, on the other machines before the command ends (Sidetrack #18).
+  if (!carried(wrote, settling, deps)) code = EXIT_FAILED;
   return code;
 }
 
@@ -737,7 +760,17 @@ function secondCheckout(root: string, clone: string, deps: MoveDeps): Planned | 
       aside.undo();
     };
   };
-  return { name: path.basename(root), from: root, to: clone, drop: true, notes, prepare, fixMemory: false };
+  return {
+    name: path.basename(root),
+    from: root,
+    to: clone,
+    drop: true,
+    notes,
+    prepare,
+    // The checkout goes: what it left in the clone and beside it is all there is of it (Sidetrack #18).
+    ...(kept.length ? { prepareWrites: [clone, `${clone}${OWN_SUFFIX}`] } : {}),
+    fixMemory: false,
+  };
 }
 
 /** What `vdx shelve` names as the project's own in its plan; [] — nothing goes beside the clone. */

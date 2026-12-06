@@ -77,6 +77,9 @@ const syncedFolder = (
   });
 const pausedLog = (home: string) =>
   fs.existsSync(path.join(bin(home), 'paused.log')) ? fs.readFileSync(path.join(bin(home), 'paused.log'), 'utf8') : '';
+/** `<folder>|<path in it>` of each scan the machine's Syncthing was asked for. */
+const scansLog = (home: string) =>
+  fs.existsSync(path.join(bin(home), 'scans.log')) ? fs.readFileSync(path.join(bin(home), 'scans.log'), 'utf8') : '';
 
 /** A fake tool in the machine's ~/.local/bin, ahead of the real one. */
 function tool(home: string, name: string, script: string): void {
@@ -593,7 +596,9 @@ describe('vdx move', () => {
 
 // vdx take / vdx shelve (claude-memory-in-project DL #26–#28): each machine's desk and shelf under its own
 // ~/Working, three Syncthing folders on each; the project's origin is on example.com.
-describe('vdx take and vdx shelve', () => {
+// Each command runs on two fake machines through shells, with up to four Syncthing settles since 0.83.1: a test of
+// two commands went past 20 s on a loaded station (load 14, 2026-12-06).
+describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
   const desk = (home: string) => path.join(home, 'Working', 'desk');
   const shelf = (home: string) => path.join(home, 'Working', 'repos');
   const onShelf = (home: string) => path.join(shelf(home), 'example.com', 'grp', 'proj');
@@ -711,24 +716,38 @@ describe('vdx take and vdx shelve', () => {
     const was = git(clone, 'rev-parse', 'HEAD').toString().trim();
     git(clone, 'update-ref', 'refs/shelf/was/2026-11-22/main', was);
     git(clone, 'reset', '-q', '--hard', 'HEAD~1');
+    // A HEAD in a namespace of its own is a ref like any (infra-hq take-skips-any-head-ref): multi-bot lost one.
+    write(path.join(clone, 'head.txt'), 'head\n');
+    git(clone, 'add', 'head.txt');
+    git(clone, 'commit', '-q', '-m', 'was head');
+    const wasHead = git(clone, 'rev-parse', 'HEAD').toString().trim();
+    git(clone, 'update-ref', 'refs/shelf/was/2026-11-22/HEAD', wasHead);
+    git(clone, 'reset', '-q', '--hard', 'HEAD~1');
+    expect(git(clone, 'symbolic-ref', 'refs/remotes/origin/HEAD').toString()).toContain('refs/remotes/origin/');
     write(path.join(clone, '.git', 'shelf-was-x.patch'), 'diff\n');
     write(path.join(clone, '.git', '.gitstatus.abc'), 'tmp\n');
     fs.rmSync(onShelf(m3), { recursive: true });
     fs.cpSync(clone, onShelf(m3), { recursive: true });
     expect(take({}, {}, true)).toBe(EXIT_MOVED);
     expect(logs.join('\n')).toContain(
-      "under refs/vdx-second-clone/2026-10-27/: shelf/was/2026-11-22/main; what lies in its .git and is not git's own goes beside it into proj.own/2026-10-27 second clone/git/: shelf-was-x.patch",
+      "under refs/vdx-second-clone/2026-10-27/: shelf/was/2026-11-22/HEAD, shelf/was/2026-11-22/main; what lies in its .git and is not git's own goes beside it into proj.own/2026-10-27 second clone/git/: shelf-was-x.patch",
     );
     expect(take()).toBe(EXIT_MOVED);
     const project = path.join(desk(here), 'GA', 'proj');
     expect(
       git(project, 'rev-parse', 'refs/vdx-second-clone/2026-10-27/shelf/was/2026-11-22/main').toString().trim(),
     ).toBe(was);
+    expect(
+      git(project, 'rev-parse', 'refs/vdx-second-clone/2026-10-27/shelf/was/2026-11-22/HEAD').toString().trim(),
+    ).toBe(wasHead);
+    expect(sh(project, 'git for-each-ref refs/vdx-second-clone/2026-10-27/remotes')).toBe('');
     const kept = `${clone}.own/2026-10-27 second clone`;
     expect(fs.readFileSync(path.join(kept, 'git', 'shelf-was-x.patch'), 'utf8')).toBe('diff\n');
     expect(fs.existsSync(path.join(kept, 'git', '.gitstatus.abc'))).toBe(false);
     expect(json(path.join(kept, 'state.json'))['git']).toEqual(['shelf-was-x.patch']);
     for (const home of [here, m3]) expect(fs.lstatSync(onShelf(home)).isSymbolicLink()).toBe(true);
+    // What went beside the clone here, before the pause, Syncthing scanned on each machine (Sidetrack #18).
+    for (const home of [here, m3]) expect(scansLog(home)).toContain('repos|example.com/grp/proj.own\n');
   });
 
   it('take: Syncthing not settled after the prepared steps — they are undone, nothing moves, the session starts again', () => {
@@ -894,6 +913,11 @@ describe('vdx take and vdx shelve', () => {
     expect(sh(clone, "git for-each-ref --format='%(refname)' refs/heads")).toBe(branches);
     out = logs.join('\n');
     expect(out).toContain('✓ proj: ~/AI Projects/proj gone on here, m3');
+    // The clone and what is beside it, written here only, Syncthing scanned on each machine before the pause.
+    for (const home of [here, m3]) {
+      expect(scansLog(home)).toContain('repos|example.com/grp/proj\n');
+      expect(scansLog(home)).toContain('repos|example.com/grp/proj.own\n');
+    }
     // Taken later, the clone names the set it does not bring back.
     logs = [];
     expect(take({ sources: [clone], group: undefined }, {}, true)).toBe(EXIT_MOVED);
@@ -1037,6 +1061,81 @@ describe('vdx take and vdx shelve', () => {
     expect(logs.join('\n')).toContain('— stays where it is');
     // Its link is on both shelves already: nothing pauses for it.
     for (const home of [here, m3]) expect(pausedLog(home)).toBe('');
+  });
+
+  // infra-hq settle-after-own-unscanned: the shelf of m3 is not watched, its rescan is daily — the own beside the clone
+  // reached lft only after a scan of the path.
+  it('shelve: what keepOwn wrote here, Syncthing scans on each machine before the command ends', () => {
+    withServer();
+    write(path.join(projDir(here), 'draft.txt'), 'mine\n');
+    expect(shelve([projDir(here)])).toBe(EXIT_MOVED);
+    expect(fs.existsSync(`${onShelf(here)}.own/2026-10-27 shelve/state.json`)).toBe(true);
+    for (const home of [here, m3]) expect(scansLog(home)).toContain('repos|example.com/grp/proj.own\n');
+  });
+
+  it('shelve: what keepOwn wrote here, m3 does not get in time — named, and the command does not end as done', () => {
+    withServer();
+    write(path.join(projDir(here), 'draft.txt'), 'mine\n');
+    const set = 'example.com/grp/proj.own/2026-10-27 shelve/state.json';
+    fs.writeFileSync(path.join(bin(m3), 'settle.json'), JSON.stringify({ need: [set], needPolls: 1000 }));
+    expect(runShelve({ sources: [projDir(here)], dryRun: false }, deps({ settleWaitMs: 0 }))).toBe(EXIT_FAILED);
+    expect(fs.existsSync(`${onShelf(here)}.own/2026-10-27 shelve/state.json`)).toBe(true);
+    expect(logs.join('\n')).toContain(
+      `⚠ Syncthing has not carried what this machine wrote in ~/Working/repos/example.com/grp/proj, ~/Working/repos/example.com/grp/proj.own to the others: 1 file(s) on the way to m3, ${set} among them`,
+    );
+  });
+
+  // infra-hq take-worktrees-one-shelf-link: limeflow and six worktrees, one command — each would have made the link.
+  describe('a project with worktrees', () => {
+    const wt = (home: string, n: number) => path.join(home, 'AI Projects', `proj-wt${n}`);
+    const onDesk = (home: string, name: string) => path.join(desk(home), 'GA', name);
+    beforeEach(() => {
+      git(projDir(m3), 'init', '-q');
+      git(projDir(m3), 'add', 'README.md');
+      git(projDir(m3), 'commit', '-q', '-m', 'init');
+      for (const h of [here, m3])
+        for (const n of [1, 2]) git(projDir(h), 'worktree', 'add', '-q', '-b', `side${n}`, wt(h, n));
+    });
+
+    it('taken in one command: one link on the shelf, to the main project; git knows the new places; shelve refuses a worktree', () => {
+      const all = { sources: [projDir(here), wt(here, 1), wt(here, 2)] };
+      expect(take(all, {}, true)).toBe(EXIT_MOVED);
+      const out = logs.join('\n');
+      expect(out).toContain(
+        "a worktree of ~/AI Projects/proj — the link on the shelf is the main project's; none for it",
+      );
+      expect(out.match(/shelf: link /g)).toHaveLength(1);
+      expect(out).toContain('shelf: link ~/Working/repos/example.com/grp/proj → ../../../desk/GA/proj, on here, m3');
+      logs = [];
+      expect(take(all)).toBe(EXIT_MOVED);
+      for (const home of [here, m3]) {
+        expect(fs.readlinkSync(onShelf(home))).toBe('../../../desk/GA/proj');
+        expect(fs.readdirSync(path.dirname(onShelf(home)))).toEqual(['proj']);
+        const list = git(onDesk(home, 'proj'), 'worktree', 'list', '--porcelain').toString();
+        for (const n of [1, 2]) expect(list).toContain(`worktree ${onDesk(home, `proj-wt${n}`)}\n`);
+      }
+      logs = [];
+      expect(shelve([onDesk(here, 'proj-wt1')])).toBe(EXIT_USAGE);
+      expect(logs.join('\n')).toContain(
+        'proj-wt1: a worktree of ~/Working/desk/GA/proj — the shelf keeps clones, not worktrees',
+      );
+      expect(fs.existsSync(onDesk(here, 'proj-wt1'))).toBe(true);
+    });
+
+    it('a worktree taken after its main project leaves the link to the main as it is', () => {
+      expect(take()).toBe(EXIT_MOVED);
+      logs = [];
+      expect(take({ sources: [wt(here, 1)] })).toBe(EXIT_MOVED);
+      expect(logs.join('\n')).toContain(
+        "a worktree of ~/Working/desk/GA/proj — the link on the shelf is the main project's; none for it",
+      );
+      for (const home of [here, m3]) {
+        expect(fs.readlinkSync(onShelf(home))).toBe('../../../desk/GA/proj');
+        expect(git(onDesk(home, 'proj'), 'worktree', 'list', '--porcelain').toString()).toContain(
+          `worktree ${onDesk(home, 'proj-wt1')}\n`,
+        );
+      }
+    });
   });
 
   it('a branch named with shell syntax goes beside the clone and comes back as a name, run by nobody', () => {
@@ -1203,6 +1302,7 @@ describe('vdx take and vdx shelve', () => {
     expect(fs.existsSync(path.join(clone, 'draft.txt'))).toBe(false);
     expect(sh(clone, 'git status --porcelain')).toBe('');
     expect(fs.existsSync(`${clone}.own/2026-10-27 shelve/work.bundle`)).toBe(true);
+    for (const home of [here, m3]) expect(scansLog(home)).toContain('repos|example.com/grp/proj.own\n');
     expect(logs.join('\n')).not.toContain('vdx shelve —');
     logs = [];
     expect(shelve([clone])).toBe(EXIT_MOVED);
