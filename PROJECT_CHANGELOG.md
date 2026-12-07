@@ -9,7 +9,7 @@
 Копия сета в `cli/rubric/` и зеркала `docs/specs/` — с тега v1.23.0 (v1.22.0 — только хук профиля); `vdx init --kind
 content` принимается, у WordPress с `wp-sentry-integration` `observability` L2–L3. Строка хука для нового проекта
 называет классы из сета, а не списком в коде; тест `bundled-set` держит вместе `DEFAULT_BASELINE`, копию сета и
-зеркала. Скилл `new-project` знает `content` (плагин 0.16.3). Работает после выпуска CLI
+зеркала. Скилл `new-project` знает `content` (плагин 0.16.3). Вышло в CLI 0.84.0 (`e5487d4`), на m3 и lft
 ([plugins-by-project-class](docs/tasks/plugins-by-project-class/workitem.md); DL #13
 [new-project-standard](docs/tasks/new-project-standard/workitem.md)).
 

@@ -32,9 +32,8 @@ last-updated: 2026-12-07
   origin): класс `content` в `kinds` и правило `content-without-code-plugins`.
 - Признак класса — `kind` манифеста vdx (DL #1), для t23b-content — новый класс
   `content` (DL #2). Правило читает `mise.toml` предикатом `config_value` —
-  работает на vdx 0.76 без выпуска (DL #3). `vdx init --kind content` — нет: vdx до
-  0.83.1 вшивает сет v1.21.0 и класса не знает; сет v1.23.0 в CLI с 2026-12-07, ждёт
-  выпуска vdx (Next actions).
+  работает на vdx 0.76 без выпуска (DL #3). `vdx init --kind content` — нет: есть с vdx
+  0.84.0 (2026-12-07, сет v1.23.0 в CLI); vdx до 0.83.1 класса не знает.
 - Выключает: typesafe, security-audit и шесть навыков аккаунта claude.ai для
   офисных файлов, ~1,7 тыс. токенов (DL #4, #5). mattpocock-skills, global-auth и
   коннекторы claude.ai остаются — слово владельца.
@@ -187,8 +186,8 @@ global-auth вызывали 3 проекта из 53, все три — про�
 - [x] Слово владельца через infra-hq — 2026-11-30, два раунда (DL #5)
 - [x] Сет: класс `content` в `kinds` и правило `content-without-code-plugins` в `vdx-environment.yaml`, одним тегом — v1.23.0, `fd473f8`, тег в origin 2026-11-30 (`git ls-remote`)
 - [x] Сет v1.23.0 в vdx — 2026-12-07 (focused-сессия): `cli/rubric/vdx-rubric.yaml` и зеркала `docs/specs/` — с тега v1.23.0, `DEFAULT_BASELINE` и манифест vdx — `@v1.23.0`; `init --kind content --dry-run` пишет `kind = "content"`, `--kind bogus` — «the set knows site, sandbox, content»; строка хука нового проекта — классы из сета (`cli/src/audit-check.ts`); тест `cli/tests/unit/bundled-set.test.ts` держит baseline, копию и зеркала вместе (падает, если baseline оставить на v1.21.0); скилл `new-project` — `content`, плагин 0.16.3; `npm run check`
-- [ ] Выпуск vdx с сетом v1.23.0 — `vdx publish minor`, владелец в своём терминале (`--dry-run` до строки); без него `vdx init --kind content` отказывает, а у evermind `observability` в audit остаётся L1. Шаг владельца названия штабу (`reply` на `plugins-content-round2-word`)
-- [ ] После выпуска — письмо t23b-content, только если `vdx init --kind content` при существующем `mise.toml` допишет что-то кроме `kind`: ключ у них уже стоит руками (`t23b-content/mise.toml`, коммит `9806540`, письмо `vdx/content-class-applied-and-measured`, 2026-11-30); проверить `init --kind content --dry-run` на их клоне
+- [x] Выпуск vdx с сетом v1.23.0 — 0.84.0, 2026-12-07 (`e5487d4`, тег `v0.84.0`, npm): владелец в своём терминале после чистого `--dry-run`; m3 и lft — 0.84.0, `init --kind content --dry-run` на обеих пишет `kind = "content"` и baseline `@v1.23.0`. L3 `observability` у evermind не проверен: клона `wordpress.vorobyev.name` на m3 и lft не нашёл
+- [x] После выпуска — письмо не нужно: 2026-12-07 `vdx init . --kind content --dry-run` (0.84.0) на клоне m3 даёт их `mise.toml` без изменений. В нём одна строка `kind`, без `baseline`: audit называет шаг сам («no manifest names a baseline: `vdx init`»). Было условие: письмо t23b-content, только если `vdx init --kind content` при существующем `mise.toml` допишет что-то кроме `kind`: ключ у них уже стоит руками (`t23b-content/mise.toml`, коммит `9806540`, письмо `vdx/content-class-applied-and-measured`, 2026-11-30); проверить `init --kind content --dry-run` на их клоне
 - [x] Вживую: ключ `skillOverrides` для навыков аккаунта — 2026-11-30 t23b-content: `vdx ai --new --dry-run` — `matched: … content-without-code-plugins …`, шесть `skillOverrides` `off`; в стартовом списке навыков их нет (письмо `content-class-applied-and-measured`)
 - [x] Замер «после» — 2026-11-30 t23b-content, фоновый `claude -p` с теми же `--settings` (сессия `8ffc9434-…`): первый запрос 66 515 токенов против 73 885 до правила (`c5c1e8ea-…`), список навыков 12,5 → 10,8 тыс.; mattpocock-skills и global-auth на месте. Итог штабу — 2026-12-04 письмом `infra-hq/content-class-measured-after` (`--reply-to vdx/content-class-applied-and-measured`)
 - [ ] Sidetrack #1: `kind` манифеста в контексте `planLaunch`, правило на `manifest_kind` — выпуском vdx, основная сессия
