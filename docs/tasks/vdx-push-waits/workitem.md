@@ -5,7 +5,7 @@ description: "Коммит из папки Syncthing не ложится на с
 status: in-progress
 session-type: prd-prep
 created: 2026-11-13
-last-updated: 2026-11-28
+last-updated: 2026-12-07
 ---
 
 # vdx push, который ждёт ветку другой машины
@@ -106,7 +106,24 @@ checks them»), хотя в пакет `018bb15` не входит, а комм�
 
 **Status:** open
 
+### #2. `vdx push`: «passed» — и GitHub тут же отклоняет `main`: «Required status check … is in progress»
+
+**Возникло в:** сессия take/shelve 0.83.1 (`claude-memory-in-project` Sidetracks #16–#18), 2026-12-06
+**Описание:** `vdx push` коммита `cf78b19`: ждал CI на `vdx-gate/main`, `✓ cli (node 22), cli (node 24) passed (374 s)`
+(check-run node 24 — completed 2026-12-06T21:20:35Z) и сразу `git push --follow-tags origin cf78b19:main` — отказ
+`GH006: Protected branch update failed … Required status check "cli (node 24)" is in progress`, код 3, `main` остался
+прежним. Повтор `vdx push` через ~3 ч — с первой попытки; следующие два push (`9cd41c9` 2026-12-07 и выпуск 0.83.1,
+`e35f8d2`) — без отказа. В docs/ и HANDOFF такого не было (grep `GH006`, `is in progress`). Похоже, защита ветки на
+секунды отстаёт от API check-runs, которое читает `vdx push`. Кандидат правки: на `GH006 … is in progress` — повтор push
+в `main` несколько раз с паузой (в `vdx push` и в шаге push `vdx publish`: там пакет и тег уже в npm). Тест — подставной
+`git push`, первый ответ — этот отказ.
+
+**Status:** open
+
 ## Next actions
+
+- [ ] Sidetrack #2: повтор push в `main` на `GH006 … is in progress` после зелёных проверок (`vdx push`, шаг push
+      `vdx publish`), тест; выпуск CLI — when: сессия, что возьмёт релизный инструмент; срока нет
 
 - [ ] Sidetrack #1: решить, считает ли `push-target` у `vdx publish` только коммиты, что меняют пакет
       (`cli/`), и сделать (тест: коммит соседа в `docs/tasks/` поверх отправленного — выпуск идёт) — when:

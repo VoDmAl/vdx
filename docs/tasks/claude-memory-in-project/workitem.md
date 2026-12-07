@@ -1239,7 +1239,7 @@ limeflow-metabase limeflow-unleash-https limeflow-967-invites limeflow-967-defau
 проекта с двумя worktree одной командой: на полке одна ссылка — на основной, worktree на столе, `git worktree list` в
 основном — новые пути. (2) worktree, взятый отдельно после основного: ссылка полки уже ведёт на основной — не трогать.
 Итог — `reply` на письмо infra-hq: версия; после выпуска infra-hq делает тот же `take` семи папок.
-**Status:** open — 2026-12-06: код и тесты (DL #34) — тест «одной командой»: одна ссылка, на основной, `git worktree list`
+**Status:** done — 2026-12-07: выпуск 0.83.1 (`e35f8d2`, 2026-12-07), m3 и lft — 0.83.1; `reply` — `take-worktrees-one-shelf-link-outcome`, мяч — infra-hq (`take` `limeflow`, волна 3). Ход 2026-12-06: код и тесты (DL #34) — тест «одной командой»: одна ссылка, на основной, `git worktree list`
 — новые места; «worktree после основного»: ссылка та же, `shelve` worktree — отказ. Открыто: выпуск 0.83.1, `reply`
 
 ### #17. `take` не уносит из клона полки ссылку, чьё имя кончается на `/HEAD`
@@ -1259,7 +1259,7 @@ remote ловит любое пространство. Та же оговорк�
 Что нужно (письмо): пропускать только `refs/remotes/*/HEAD`; тест — второй клон со ссылкой `refs/shelf/was/x/HEAD` на
 коммит, которого нет в проекте: после `take` она в `refs/vdx-second-clone/<дата>/shelf/was/x/HEAD`.
 Итог — `reply` на `take-skips-any-head-ref`: версия.
-**Status:** open — 2026-12-06: `case` — `(refs/remotes/*/HEAD|refs/stash)`, DL #32 поправлен; тест второго клона —
+**Status:** done — 2026-12-07: выпуск 0.83.1 (`e35f8d2`, 2026-12-07), m3 и lft — 0.83.1; `reply` — `take-skips-any-head-ref-outcome`. Ход 2026-12-06: `case` — `(refs/remotes/*/HEAD|refs/stash)`, DL #32 поправлен; тест второго клона —
 `refs/shelf/was/2026-11-22/HEAD` уходит в `refs/vdx-second-clone/<дата>/shelf/was/2026-11-22/HEAD`, `origin/HEAD` — нет.
 Открыто: выпуск 0.83.1, `reply`
 
@@ -1281,7 +1281,7 @@ remote ловит любое пространство. Та же оговорк�
 и сход по ним, прежде чем команда скажет «готово». Тест — полка без слежения, `shelve` со своим: после выхода `.own`
 есть в базе Syncthing этой машины и на второй. Включить слежение на полке m3 — вопрос nas-info, не vdx.
 Итог — `reply` на письмо infra-hq: версия.
-**Status:** open — 2026-12-06: код и тесты (DL #35) — `shelve` со своим: `.own` в сканах обеих машин; m3 не получил —
+**Status:** done — 2026-12-07: выпуск 0.83.1 (`e35f8d2`, 2026-12-07), m3 и lft — 0.83.1; `reply` — `settle-after-own-unscanned-outcome` (живьём на полке m3 без наблюдателя не запускалось — сказано). Ход 2026-12-06: код и тесты (DL #35) — `shelve` со своим: `.own` в сканах обеих машин; m3 не получил —
 ⚠ и код 4; сканы `.own` у `prepare` второго клона и второго checkout, у `shelve` клона на полке. Открыто: выпуск
 0.83.1, `reply`
 
@@ -1671,24 +1671,27 @@ remote ловит любое пространство. Та же оговорк�
 - [ ] Бриф nas-info (их — настройка Syncthing станций): на столе m3 новую папку (`zz-vdx-settle-probe`, 2026-12-04
       23:03 EST) Syncthing не видел ~3 мин — `fswatcher-enabled` true, `fswatcher-delays` 10, `watchError` пуст, `desk`
       idle с 22:37; увидел после `POST /rest/db/scan`; lft получил за секунды. Причина не выяснена; vdx 0.83.0 сканирует
-      сам и от этого не зависит, но `syncthing-caught-up` и всё, что ждёт наблюдателя, — зависят — when: следующая
+      сам и от этого не зависит, но `syncthing-caught-up` и всё, что ждёт наблюдателя, — зависят. Туда же: у `repos` на
+      m3 наблюдатель выключен, пересчёт раз в сутки (`fswatcher-enabled` false, `rescan-intervals` 86400; на lft — true,
+      3600; письмо infra-hq `settle-after-own-unscanned`, 05.12) — включить ли, их решение — when: следующая
       сессия vdx; check: `/vdm:intercom sent` — письмо nas-info ушло
-- [ ] Sidetrack #16: `take` — ссылку полки ставит только основной проект, worktree (в той же команде или позже) её не
+- [x] Sidetrack #16: `take` — ссылку полки ставит только основной проект, worktree (в той же команде или позже) её не
       трогает; тест на два worktree; выпуск; `reply` на письмо infra-hq `take-worktrees-one-shelf-link` с версией — ждёт
-      перенос `limeflow`, волна 3 infra-hq 17–23.12 (due: 2026-12-17)
-- [ ] Sidetrack #17: `missingRefs` пропускает только `refs/remotes/*/HEAD` (и `refs/stash`); тест `refs/shelf/was/x/HEAD`;
-      правка DL #32; выпуск; `reply` на письмо infra-hq `take-skips-any-head-ref` с версией
-- [ ] Sidetrack #18: после шагов одной машины — скан тронутых путей (клон, `.own/`, `.claude/`) и сход, потом «готово»;
-      тест — полка без слежения; выпуск; `reply` на письмо infra-hq `settle-after-own-unscanned` с версией. Попутно в бриф
-      nas-info выше: у `repos` на m3 слежение выключено, пересчёт раз в сутки (по письму infra-hq 05.12)
-- [ ] Выпуск 0.83.1 (patch) — Sidetracks #16–#18: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish patch`
+      перенос `limeflow`, волна 3 infra-hq 17–23.12 (due: 2026-12-17) — 2026-12-07: 0.83.1, `reply`
+- [x] Sidetrack #17: `missingRefs` пропускает только `refs/remotes/*/HEAD` (и `refs/stash`); тест `refs/shelf/was/x/HEAD`;
+      правка DL #32; выпуск; `reply` на письмо infra-hq `take-skips-any-head-ref` с версией — 2026-12-07: 0.83.1, `reply`
+- [x] Sidetrack #18: после шагов одной машины — скан тронутых путей (клон, `.own/`, `.claude/`) и сход, потом «готово»;
+      тест — полка без слежения; выпуск; `reply` на письмо infra-hq `settle-after-own-unscanned` с версией (наблюдатель
+      `repos` на m3 — в брифе nas-info выше)
+- [x] Выпуск 0.83.1 (patch) — Sidetracks #16–#18: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish patch`
       владельцу (в своём терминале), потом m3 и lft — `npm update -g --prefer-online @vodmal/vdx-cli`, по одной;
       HANDOFF — строка CLI; потом `reply` на три письма infra-hq — `take-worktrees-one-shelf-link` (и что `shelve`
       worktree — отказ), `take-skips-any-head-ref`, `settle-after-own-unscanned` — when: `vdx publish patch` владельца
       (код в `main` — `cf78b19`, CI зелёный; `--dry-run` 2026-12-06 — падает только `npm-auth`; строка дана
       2026-12-06 16:25 EST, к 2026-12-07 08:26 не запущена; дело владельца — у infra-hq письмом); нужен до волны 3
       infra-hq (due: 2026-12-16); check: `npm view @vodmal/vdx-cli version` — 0.83.1, `vdx --version` на m3 и
-      `ssh lft vdx --version`
+      `ssh lft vdx --version` — 2026-12-07: владелец, `e35f8d2`, тег `v0.83.1`; m3, потом lft — 0.83.1, справка
+      `take`/`shelve` со строками worktree; HANDOFF — строка CLI; `reply` — три `-outcome`
 
 ## References
 
