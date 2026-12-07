@@ -5,7 +5,7 @@ description: "Держит память агента в папке проект�
 status: in-progress
 session-type: prd-prep
 created: 2026-10-22
-last-updated: 2026-12-06
+last-updated: 2026-12-07
 ---
 
 # Память Claude внутри проекта
@@ -1684,8 +1684,11 @@ remote ловит любое пространство. Та же оговорк�
 - [ ] Выпуск 0.83.1 (patch) — Sidetracks #16–#18: `vdx push`, `vdx publish --dry-run` здесь, строка `vdx publish patch`
       владельцу (в своём терминале), потом m3 и lft — `npm update -g --prefer-online @vodmal/vdx-cli`, по одной;
       HANDOFF — строка CLI; потом `reply` на три письма infra-hq — `take-worktrees-one-shelf-link` (и что `shelve`
-      worktree — отказ), `take-skips-any-head-ref`, `settle-after-own-unscanned` — when: коммит в `main` после CI;
-      check: `npm view @vodmal/vdx-cli version` — 0.83.1, `vdx --version` на m3 и `ssh lft vdx --version`
+      worktree — отказ), `take-skips-any-head-ref`, `settle-after-own-unscanned` — when: `vdx publish patch` владельца
+      (код в `main` — `cf78b19`, CI зелёный; `--dry-run` 2026-12-06 — падает только `npm-auth`; строка дана
+      2026-12-06 16:25 EST, к 2026-12-07 08:26 не запущена; дело владельца — у infra-hq письмом); нужен до волны 3
+      infra-hq (due: 2026-12-16); check: `npm view @vodmal/vdx-cli version` — 0.83.1, `vdx --version` на m3 и
+      `ssh lft vdx --version`
 
 ## References
 
