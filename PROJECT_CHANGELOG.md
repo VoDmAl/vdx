@@ -2,6 +2,17 @@
 
 Значимые изменения vdx. Формат записи: заголовок + 1–2 предложения + ссылки.
 
+## 2026-12-07
+
+### Сет v1.23.0 в CLI: класс `content`, Sentry плагином WordPress, `DEFAULT_BASELINE` — `@v1.23.0`
+
+Копия сета в `cli/rubric/` и зеркала `docs/specs/` — с тега v1.23.0 (v1.22.0 — только хук профиля); `vdx init --kind
+content` принимается, у WordPress с `wp-sentry-integration` `observability` L2–L3. Строка хука для нового проекта
+называет классы из сета, а не списком в коде; тест `bundled-set` держит вместе `DEFAULT_BASELINE`, копию сета и
+зеркала. Скилл `new-project` знает `content` (плагин 0.16.3). Работает после выпуска CLI
+([plugins-by-project-class](docs/tasks/plugins-by-project-class/workitem.md); DL #13
+[new-project-standard](docs/tasks/new-project-standard/workitem.md)).
+
 ## 2026-12-06
 
 ### `vdx take` / `shelve` после 0.83.0: worktree без ссылки полки, любой `HEAD` второго клона, сход после шагов одной машины

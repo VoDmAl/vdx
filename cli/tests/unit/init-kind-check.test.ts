@@ -150,6 +150,13 @@ describe('vdx audit --check', () => {
     const recent = new Date(Date.now() - 3 * 86400_000).toISOString();
     expect(auditCheck(dir({}, { git: true, firstCommitAt: recent }), rubric([docsAxis]))).toMatch(/vdx init --kind/);
   });
+  it('the line names the classes of the set, a class the set adds too', () => {
+    const r = rubric([docsAxis]);
+    r.kinds = { site: {}, sandbox: {}, content: {} };
+    expect(auditCheck(dir({}, { git: true }), r)).toContain(
+      '`vdx init --kind <site|sandbox|content> [--url <address>]`',
+    );
+  });
   it('an old repository without a manifest, or no repository: silent', () => {
     expect(auditCheck(dir({}, { git: true, firstCommitAt: '2020-01-01T00:00:00Z' }), rubric([docsAxis]))).toBeNull();
     expect(auditCheck(dir({ 'README.md': '' }), rubric([docsAxis]))).toBeNull();

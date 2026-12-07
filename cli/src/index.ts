@@ -421,12 +421,13 @@ unknown.
   },
   init: {
     usage:
-      'vdx init [project_path] [--stack <id>] [--baseline <ref>] [--kind <site|sandbox>] [--url <address>] [--dry-run] [--force]',
+      'vdx init [project_path] [--stack <id>] [--baseline <ref>] [--kind <site|sandbox|content>] [--url <address>] [--dry-run] [--force]',
     help: `Writes mise.toml for the project (default: cwd): the lifecycle verbs mapped to
 the project's own scripts, then prints What next from vdx audit. --dry-run prints
 it and writes nothing; an existing mise.toml is overwritten only with --force.
   --kind   the project's class, whose targets vdx audit then takes: site (a site: deploy
-           that checks itself, the link preview card), sandbox (nothing reaches users).
+           that checks itself, the link preview card), sandbox (nothing reaches users),
+           content (texts and media of a site, code only for checks and export).
            With a mise.toml already there, --kind and --url set only these keys in its
            manifest table, and nothing else changes
   --url    the live site, for the checks that ask it

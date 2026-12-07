@@ -88,7 +88,9 @@ Canonical owner-baseline живёт в отдельном репо:
 3. После тега — push на GitHub. Manifest-ссылки в проектах указывают на
    конкретный тег: `baseline: github.com/VoDmAl/vdx-rubric-vodmal@v0.2.1`.
 4. Default baseline в `cli/src/init.ts` (константа `DEFAULT_BASELINE`)
-   обновлять при выпуске нового тега.
+   обновлять при выпуске нового тега — вместе с копией сета
+   `cli/rubric/vdx-rubric.yaml` (по ней audit оценивает, `init` знает классы) и
+   зеркалами п. 1. Разошлись — падает `cli/tests/unit/bundled-set.test.ts`.
 
 ## Push в `main`
 

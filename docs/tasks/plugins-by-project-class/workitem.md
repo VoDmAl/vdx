@@ -5,7 +5,7 @@ description: "Класс из манифеста vdx выключает в се�
 status: ready
 session-type: research
 created: 2026-11-29
-last-updated: 2026-12-04
+last-updated: 2026-12-07
 ---
 
 # Набор плагинов и MCP по классу проекта
@@ -32,8 +32,9 @@ last-updated: 2026-12-04
   origin): класс `content` в `kinds` и правило `content-without-code-plugins`.
 - Признак класса — `kind` манифеста vdx (DL #1), для t23b-content — новый класс
   `content` (DL #2). Правило читает `mise.toml` предикатом `config_value` —
-  работает на vdx 0.76 без выпуска (DL #3). `vdx init --kind content` — нет: 0.76
-  вшивает сет v1.21.0 и класса не знает; нужен выпуск vdx с сетом v1.23.0.
+  работает на vdx 0.76 без выпуска (DL #3). `vdx init --kind content` — нет: vdx до
+  0.83.1 вшивает сет v1.21.0 и класса не знает; сет v1.23.0 в CLI с 2026-12-07, ждёт
+  выпуска vdx (Next actions).
 - Выключает: typesafe, security-audit и шесть навыков аккаунта claude.ai для
   офисных файлов, ~1,7 тыс. токенов (DL #4, #5). mattpocock-skills, global-auth и
   коннекторы claude.ai остаются — слово владельца.
@@ -185,7 +186,7 @@ global-auth вызывали 3 проекта из 53, все три — про�
 
 - [x] Слово владельца через infra-hq — 2026-11-30, два раунда (DL #5)
 - [x] Сет: класс `content` в `kinds` и правило `content-without-code-plugins` в `vdx-environment.yaml`, одним тегом — v1.23.0, `fd473f8`, тег в origin 2026-11-30 (`git ls-remote`)
-- [ ] Сет v1.23.0 в vdx (основная сессия): `cli/rubric/vdx-rubric.yaml` — копия сета, `DEFAULT_BASELINE` в `cli/src/init.ts` — `@v1.23.0`, зеркала `docs/specs/vdx-rubric.example.yaml` и `docs/specs/vdx-environment.example.yaml` (в vdx они на v1.21.0: v1.22.0 тоже не перенесён); тест — `init --kind content` принят; `npm run check`
+- [x] Сет v1.23.0 в vdx — 2026-12-07 (focused-сессия): `cli/rubric/vdx-rubric.yaml` и зеркала `docs/specs/` — с тега v1.23.0, `DEFAULT_BASELINE` и манифест vdx — `@v1.23.0`; `init --kind content --dry-run` пишет `kind = "content"`, `--kind bogus` — «the set knows site, sandbox, content»; строка хука нового проекта — классы из сета (`cli/src/audit-check.ts`); тест `cli/tests/unit/bundled-set.test.ts` держит baseline, копию и зеркала вместе (падает, если baseline оставить на v1.21.0); скилл `new-project` — `content`, плагин 0.16.3; `npm run check`
 - [ ] Выпуск vdx с сетом v1.23.0 — `vdx publish minor`, владелец в своём терминале (`--dry-run` до строки); без него `vdx init --kind content` отказывает, а у evermind `observability` в audit остаётся L1. Шаг владельца названия штабу (`reply` на `plugins-content-round2-word`)
 - [ ] После выпуска — письмо t23b-content, только если `vdx init --kind content` при существующем `mise.toml` допишет что-то кроме `kind`: ключ у них уже стоит руками (`t23b-content/mise.toml`, коммит `9806540`, письмо `vdx/content-class-applied-and-measured`, 2026-11-30); проверить `init --kind content --dry-run` на их клоне
 - [x] Вживую: ключ `skillOverrides` для навыков аккаунта — 2026-11-30 t23b-content: `vdx ai --new --dry-run` — `matched: … content-without-code-plugins …`, шесть `skillOverrides` `off`; в стартовом списке навыков их нет (письмо `content-class-applied-and-measured`)

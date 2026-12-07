@@ -21,9 +21,11 @@ carried their old baseline and two defects of their smoke test
 2. **Machine and clone:** `vdx doctor <root>`. Do what its remedies say: the
    commit author (`git config --local …`), `vdx doctor --fix <root>` for the
    memory in `.claude/memory/` — the fix on the user's word, as the line says.
-3. **Manifest:** `vdx init <root> --kind <site|sandbox> --stack <id> [--url <address>]`.
+3. **Manifest:** `vdx init <root> --kind <site|sandbox|content> --stack <id> [--url <address>]`.
    - `site` — a site: deploy that checks itself, the link preview card;
-     `sandbox` — nothing reaches users (task solutions, an HQ, a draft).
+     `sandbox` — nothing reaches users (task solutions, an HQ, a draft);
+     `content` — texts and media of a site, code only for checks and export
+     (vdx 0.84+; an older vdx refuses it and names the classes it knows).
    - `--url` — the live site; the checks of the preview card ask it.
    - Generate the manifest, never copy one from a sibling: then it carries the
      current baseline.

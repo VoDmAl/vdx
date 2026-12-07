@@ -14,7 +14,7 @@ schema_version: "0.1"
 
 metadata:
   name: vdx-environment-vodmal
-  version: "1.21.0"
+  version: "1.23.0"
   owner: vodmal
   description: "How vodmal runs an agent in a project"
 
@@ -64,6 +64,25 @@ agent:
             - has_file: {path: .vercel}
             - has_file: {path: apps/web/vercel.json}
       args: [--settings, '{"enabledPlugins":{"vercel@claude-plugins-official":false}}']
+    # A content project (kind = "content" in its vdx manifest: texts and media
+    # of a site, scripts only for checks and export; t23b-content). Off: two
+    # plugins for code (typesafe, security-audit) and six claude.ai account
+    # skills for office files, about 1.7k tokens at the start of every session
+    # (t23b-content 07a5428e, 2026-11-29). mattpocock-skills stays: the content
+    # agent uses its writing skills. global-auth and the claude.ai connectors
+    # stay too, the owner's word. The class is read from mise.toml in both forms
+    # of the manifest: vdx 0.76 applies it with no new release. Before the channel
+    # flag below, like the rules above: vdx 0.69+ makes one --settings of them.
+    # Asked by the owner
+    # 2026-11-29, decided 2026-11-30 (infra-hq plugins-and-mcp-by-project-class;
+    # vdx plugins-by-project-class).
+    - id: content-without-code-plugins
+      description: "Content project (kind = \"content\"): no plugins for code, no account skills for office files"
+      if:
+        any_of:
+          - config_value: {path: mise.toml, jsonpath: _.vdx.kind, equals: content}
+          - config_value: {path: mise.toml, jsonpath: vdx.kind, equals: content}
+      args: [--settings, '{"enabledPlugins":{"typesafe@typesafe-ai":false,"security-audit@netresearch-claude-code-marketplace":false},"skillOverrides":{"anthropic-skills:docx":"off","anthropic-skills:pptx":"off","anthropic-skills:xlsx":"off","anthropic-skills:google-workspace":"off","anthropic-skills:morning":"off","anthropic-skills:import-memory":"off"}}']
     # echelon sends its consumers' agents Claude Code channel events: mail
     # while the project's mail window is open (mail.watch), and to every
     # consumer "the project's slice is complete". A session started without
@@ -207,6 +226,17 @@ git:
       description: "vdx: Claude Code's memory goes into a commit only where nobody but you reads"
       event: pre-commit
       command: 'if git diff --cached --name-only -- .claude/memory | grep -q .; then vdx doctor --staged; fi'
+    # nas-info's test scanners: a commit does not take a bats line that cannot
+    # fail a test (`[ a ] && [ b ]`, `! cmd`, compound brackets) nor an unbraced
+    # `$var` before a non-ASCII character in shell source (bash 3.2 eats the
+    # value). The scanner ships in the repository (tests/bats-scan.sh --staged:
+    # the staged blobs, GIT_INDEX_FILE of a pathspec commit included), so no
+    # when_exists: 0 — commit, 1 — a hit with file and line, 2 — cannot scan,
+    # refused with the reason. A repository without that file passes in the shell.
+    - name: nas-info-bats-scan
+      description: "nas-info: a test line that cannot fail does not get committed"
+      event: pre-commit
+      command: 's="$(git rev-parse --show-toplevel 2>/dev/null)/tests/bats-scan.sh"; [ -f "$s" ] || exit 0; bash "$s" --staged'
 
 # What `vdx move` (vdx 0.40+) runs on this machine once a project's folder has
 # moved, with VDX_MOVE_FROM and VDX_MOVE_TO set: tools that keep the project's

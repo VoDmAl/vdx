@@ -48,7 +48,7 @@ baseline = "github.com/vodmal/vdx-rubric@v0.2.0"
 stack = "php"                        # php | node | python | go | meta | mixed
 primary_language = "PHP"
 primary_subpackage = "api"           # optional: stack-specific предикаты идут в эту папку
-kind = "site"                        # optional: класс проекта — site | sandbox (сет v1.21.0, vdx 0.75)
+kind = "site"                        # optional: класс проекта — site | sandbox (сет v1.21.0, vdx 0.75) | content (сет v1.23.0)
 url = "https://www.example.org"      # optional: живой сайт — для проверок, что его спрашивают
 verbs = ["up", "down", "build", "test", "check", "fix"]
 

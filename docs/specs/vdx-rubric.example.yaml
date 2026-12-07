@@ -11,7 +11,7 @@ schema_version: "0.3"
 
 metadata:
   name: vdx-rubric-vodmal
-  version: "1.21.0"
+  version: "1.23.0"
   description: "Personal maturity rubric for multi-stack projects (vodmal)"
   owner: vodmal
   homepage: "https://github.com/vodmal/vdx-rubric"
@@ -54,6 +54,12 @@ kinds:
       site-share-card: L3
   sandbox:
     description: "До пользователей ничего не идёт — решения задач, штабы, черновики: защищать нечего"
+  # v1.23.0: тексты и медиа сайта, код — только скрипты проверок и выгрузки (t23b-content).
+  # `site` требует выкладки кода, `sandbox` — что до людей ничего не идёт; контент идёт.
+  # Целей нет, как у sandbox: их назовёт первый audit такого проекта. Тот же класс читает
+  # профиль: правило `content-without-code-plugins` (vdx plugins-by-project-class).
+  content:
+    description: "Контент сайта: тексты и медиа, код — только скрипты проверок и выгрузки"
 
 axes:
 
@@ -531,12 +537,18 @@ axes:
     levels:
       L1:
         requires: { fn: always_true }    # есть кодовая база — хотя бы print/console.log
+      # v1.23.0: WordPress — плагин Sentry на L2 и L3. Ни ядро WordPress, ни его плагины
+      # библиотекой логов не пишут (error_log PHP): monolog ради предиката был бы пакетом,
+      # которым ничто не пользуется. Ошибки PHP и JS сайта собирает плагин; его
+      # sentry/sentry лежит в каталоге плагина, вне git, — `anywhere` его не видит.
+      # Сайт на WordPress без плагина остаётся L1 (evermind, письмо 2026-11-30).
       L2:
         requires:
           any_of:
             - package_present: { name: monolog/monolog, ecosystem: composer }
             - package_present: { name: winston, ecosystem: npm }
             - package_present: { name: pino, ecosystem: npm }
+            - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
       # v1.20.1: `anywhere` — SDK в любом отслеживаемом composer.json / package.json вне
       # vendor/ и node_modules/: у сайта на CMS Sentry ставит плагин (vdx 0.73+; старый
       # vdx читает корень, как раньше; vdx new-project-standard, DL #3, п. 2).
@@ -547,6 +559,7 @@ axes:
             - package_present: { name: sentry/sentry-symfony, ecosystem: composer, anywhere: true }
             - package_present: { name: '@sentry/node',        ecosystem: npm,      anywhere: true }
             - package_present: { name: '@sentry/browser',     ecosystem: npm,      anywhere: true }
+            - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
         hint: "Sentry SDK; учётку и DSN заводит владелец — письмо штабу проекта (echelon hq <корень>), протокол «Sentry для сайта»"
       L4:
         requires:

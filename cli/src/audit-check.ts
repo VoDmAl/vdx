@@ -58,14 +58,20 @@ function youngRepository(root: string, now: number): boolean {
   return Number.isFinite(first) && now / 1000 - first < YOUNG_DAYS * 86400;
 }
 
-const NEW_PROJECT =
-  'vdx audit: a new project without a vdx manifest — `vdx init --kind <site|sandbox> [--url <address>]` writes it, ' +
-  'then `vdx audit` names the standard and what to do (skill vdx:new-project)';
+/** The classes come from the set, so a class the set adds is named without a release of its own. */
+function newProjectLine(rubric: Rubric): string {
+  const kinds = Object.keys(rubric.kinds ?? {});
+  const kindArg = kinds.length > 0 ? ` --kind <${kinds.join('|')}>` : '';
+  return (
+    `vdx audit: a new project without a vdx manifest — \`vdx init${kindArg} [--url <address>]\` writes it, ` +
+    'then `vdx audit` names the standard and what to do (skill vdx:new-project)'
+  );
+}
 
 /** The hook's line for the project, or null when there is nothing to say. */
 export function auditCheck(projectRoot: string, rubric: Rubric, rubricPath = '', now = Date.now()): string | null {
   const found = loadManifestAt(projectRoot);
-  if (!found) return youngRepository(projectRoot, now) ? NEW_PROJECT : null;
+  if (!found) return youngRepository(projectRoot, now) ? newProjectLine(rubric) : null;
   const kind = found.manifest.kind;
   if (!kind) return null;
 

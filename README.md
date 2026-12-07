@@ -162,7 +162,7 @@ The plugin gives you:
 
 - **MCP tools** — `list_capabilities`, `vdx_up`/`down`/`build`/`test`/`check`/`fix`, `vdx_audit`, `vdx_record_success_path`.
 - **`vdx-discover` skill** — auto-triggers when a project lacks `mise.toml` (or audits at L0/L1 on `lifecycle-interface`); walks native scripts, verifies them, records the success path.
-- **`new-project` skill** — how an agent starts a project on the standard from the first session: the class in the manifest (`vdx init --kind site|sandbox`), the standard from `vdx audit` ("What next"), the steps outside the repository by letter to the project's HQ.
+- **`new-project` skill** — how an agent starts a project on the standard from the first session: the class in the manifest (`vdx init --kind site|sandbox|content`), the standard from `vdx audit` ("What next"), the steps outside the repository by letter to the project's HQ.
 - **SessionStart hook** — `vdx ai --check`, `vdx doctor --check` and `vdx audit --check`: one line when the project's class is below its standard, or a young repository has no vdx manifest.
 - **PostToolUse hook** — passive watermark of successful lifecycle runs into `~/.cache/vdx/last-success-path.log`.
 

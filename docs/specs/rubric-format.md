@@ -38,6 +38,8 @@ kinds:                            # классы проектов (v1.21.0, CLI 
     targets: { ci: L4, docs: L3 } # цели вместо default_target; override проекта сильнее
   sandbox:
     description: "..."            # без targets — цели по умолчанию
+  content:                        # v1.23.0: тексты и медиа сайта; целей пока нет
+    description: "..."
 
 axes:                             # массив осей (см. ниже)
   - id: lifecycle-interface
