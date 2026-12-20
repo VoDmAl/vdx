@@ -331,18 +331,17 @@ nas-info уже запускает наблюдателя из `~/.zshrc` вме
       новые падают без своей правки; `--sessions` с меткой вживую на отдельном сервере tmux m3, на lft — чтение 8 сессий
 - [x] Выпуск 0.77.0 — 2026-12-02 (`vdx publish minor`, коммит выпуска `1979400`); пакет обновлён на m3 и lft
       (`npm update -g`), `vdx ai --sessions` на обеих — 0.77.0
-- [ ] Перезапуск наблюдателей m3 и lft на 0.77.0 (владелец: Ctrl-C, `vdx ai --watch`; 12-02 на m3 перезапущен ещё
+- [x] Перезапуск наблюдателей m3 и lft на 0.77.0 (владелец: Ctrl-C, `vdx ai --watch`; 12-02 на m3 перезапущен ещё
       на 0.76.0) и первый живой прогон зеркала — when: слово владельца; check: `watch.json` на обеих — `tabs` с
-      `id`, нет `closed`; `nas-info@lft-intercom` и `t23b-program@lft-hq` — вкладками на m3
+      `id`, нет `closed`; `nas-info@lft-intercom` и `t23b-program@lft-hq` — вкладками на m3 — 2026-12-20 10:15 EST:
+      m3 — наблюдатель с 12-04, lft — с 12-17, vdx 0.84.0; 15 живых сессий, каждая открыта на обоих местах (`openAt`),
+      в `watch.json` — по вкладке на сессию, у всех `id`, `closed` нет
 - [x] DL #7: закрыть сессию, которую `vdx ai` оставил одним shell — 2026-12-02: тест на настоящем tmux, 965 тестов
       зелёные, `npm run check` чистый
-- [ ] Выпуск 0.77.1 с DL #7 (`vdx publish patch` — владелец, после моего `--dry-run`); пакет на m3, потом lft —
-      when: строка выпуска у владельца; check: `vdx --version` на обеих
-- [ ] Итог infra-hq одним `reply cmux-watch-tabs-race-forgotten`, в тексте — и `cmux-watch-mirror-no-closed`, и
-      `vdx-ai-inside-pane-leaves-shell-session` (оба потом `pickup`); черновик — scratchpad `reply-body.md`
-- [ ] Итог infra-hq — `reply cmux-watch-tabs-race-forgotten` (письмо `cmux-watch-mirror-no-closed` — его продолжение):
-      версия, что поменялось, чей мяч по приёмке на m3 и lft; перезапуск наблюдателей (m3 — из `cli/`, lft — после
-      обновления пакета)
+- [x] Выпуск 0.77.1 с DL #7 (`vdx publish patch` — владелец, после моего `--dry-run`); пакет на m3, потом lft —
+      when: строка выпуска у владельца; check: `vdx --version` на обеих — вышло в 0.78.0 (`6ccfb74`); на обеих 0.84.0
+- [x] Итог infra-hq одним `reply cmux-watch-tabs-race-forgotten`, в тексте — и `cmux-watch-mirror-no-closed`, и
+      `vdx-ai-inside-pane-leaves-shell-session` — 2026-12-20 (`cmux-watch-tabs-race-forgotten-outcome`), все три в архиве
 
 ## References
 
