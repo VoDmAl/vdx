@@ -5,7 +5,7 @@ description: "Открывает вкладку cmux для каждой сес�
 status: in-progress
 session-type: other
 created: 2026-11-26
-last-updated: 2026-12-01
+last-updated: 2026-12-20
 relates-to: ["[[restore-after-any-crash/workitem|restore-after-any-crash]]", "[[focused-topic/workitem|focused-topic]]", "[[intercom-session-mode/workitem|intercom-session-mode]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -251,7 +251,52 @@ attach; `--sessions` считает такую сессию показанной
 
 **Status:** open
 
+### #4. `--restore` молчит, когда вкладки держал умерший наблюдатель
+
+**Возникло в:** письмо nas-info `vdx/restore-silent-when-watcher-died` (17.12, lft, 0.84.0)
+**Описание:** чужой `pkill` закрыл все вкладки cmux вместе с наблюдателем; tmux и сессии живы. `vdx ai --restore` ответил
+«nothing to bring back …» (`cli/src/ai.ts`, около 5153), а в `watch.json` — мёртвый pid и 12 вкладок живых сессий.
+Записей `cmux-tabs/` у вкладок наблюдателя нет (голый `tmux attach`), привязок в снимке cmux тоже: оба источника
+`--restore` пусты. Предложение: читать и `watch.json`. pid мёртв, а в памяти есть живые сессии, не показанные на этом
+месте: во вкладке cmux вне tmux — поднять наблюдателя и назвать число вкладок; вне cmux — строка с командой
+`vdx ai --watch`. «Nothing» — только когда пусто и там.
+
+**Status:** open
+
+### #5. Вкладки наблюдателя — без описания (👑 HQ, тема) и без своей группы cmux
+
+**Возникло в:** письмо nas-info `vdx/watch-tabs-without-description` (17.12); владелец: «Иконки hq и текст focused правда
+не восстанавливается в таком случае»
+**Описание:** описание workspace ставит `bin/vdx-cmux-topic.cjs`, пока подключение держит `vdx ai`; вкладка наблюдателя —
+голый attach, в `cli/src/watch.ts` описания нет, а `vdx ai --sessions` темы не отдаёт (`watchedSessionsHere`, поля
+`topic` нет). Нужно: поле `topic` в `--sessions`, наблюдатель ставит описание своей вкладке и меняет его вслед за темой;
+поставленное руками не трогает — правило то же, память `~/.cache/vdx/cmux/<id>`. Пока это ведёт nas-info
+(`lib/cmux-topics.py`) и снимет своё по нашей версии. Второе: `--restore` помнит группу cmux каждой сессии — 17.12
+владелец раскладывал 16 вкладок по группам руками.
+
+**Status:** open
+
+### #6. Наблюдатель не стартует, если его прежний pid занят другим процессом
+
+**Возникло в:** письмо nas-info `vdx/watch-pid-reused-after-reboot` (17.12); у них — по чтению кода, вживую не ловили
+**Описание:** `startWatch` и `watch` (`cli/src/watch.ts`) верят `pidAlive` (`cli/src/conversations.ts:866`: `kill(pid, 0)`,
+`EPERM` — тоже «жив»), а `watch.json` переживает перезагрузку. Номер занял любой процесс — `--detach` молча выходит,
+`--watch` отвечает «already runs». Нужно: рядом с pid — время начала процесса (или команда), живым считать совпавший.
+nas-info уже запускает наблюдателя из `~/.zshrc` вместе с cmux на m3 и lft (решение владельца 17.12,
+`lib/cmux-watch.sh`) и обходит дефект, переписывая `pid` в файле. Они читают `"pid":<число>` и `memory.tabs[].{id,key}`:
+формат сменится — сказать им.
+
+**Status:** open
+
 ## Next actions
+
+- [ ] Sidetrack #6: живой наблюдатель — pid и время начала; тест — `watch.json` с pid чужого живого процесса: `--watch`
+      стартует, `--detach` открывает вкладку
+- [ ] Sidetrack #4: `--restore` читает `watch.json`; тест — мёртвый pid и живая сессия, не показанная здесь: ответ не
+      «nothing»
+- [ ] Sidetrack #5: `topic` в `--sessions`, описание вкладок наблюдателя; группа cmux у `--restore`
+- [ ] Sidetracks #4–#6: итог nas-info на три письма — версия, что они снимают у себя (`lib/cmux-topics.py`, правка `pid` в
+      `lib/cmux-watch.sh`) — when: выпуск; check: `npm view @vodmal/vdx-cli version`
 
 - [x] П. 1 — каждая сессия tmux машин `session.machines`, которую не показывает ни одна вкладка cmux, получает свою
       вкладку без фокуса (`cmux new-workspace … --focus false`). Сначала начатые без терминала (intercom `--detach`,

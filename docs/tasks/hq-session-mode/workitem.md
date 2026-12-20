@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-04
+last-updated: 2026-12-20
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -383,8 +383,52 @@ t23b-program (не закрывать шаг, где пишет человек) 
 
 **Status:** open
 
+### #8. `@vdx_by` теряется: старт на другой машине, перезапуск открытой панели, строка у resume; отпечаток промпта
+
+**Возникло в:** письма echelon `vdx/vdx-by-remote-start-and-opening-hash`, `vdx/vdx-by-respawn-branch` (06.12),
+`vdx/vdx-by-line-in-resume-stdout` (07.12) и infra-hq `vdx/vdx-by-remote-start-live-1218` (19.12).
+**Описание:** по `@vdx_by` echelon решает, чей первый промпт, и даёт шагу HQ правило «закройся сам», а `~/.tmux.conf` ставит
+🤖. Отметки нет в трёх местах, сверено с кодом 0.84.0 (2026-12-20):
+(а) `vdx ai@<машина>` — `startedBy` (`cli/src/ai.ts:1273`) читает окружение оболочки ssh, а `remoteAiArgs` (`ai.ts:2245`)
+передаёт только место и метку cmux. Живой случай 18.12: два шага одного штаба с lft на m3 — без 🤖, после работы висели,
+пока владелец не заметил: «ты не завершил работу и остался висеть, у тебя нет иконки робота в cmux».
+(б) Ветка `if (current)` (`ai.ts`, около 6537: ♻ и `--restart --new`) делает `respawn` с `setPaneTopic`, но без `setPaneBy`:
+остаётся прежняя отметка, обычно пустая, и бриф агента сходит за слово владельца. Обратное тоже: человек стартует в
+панели шага — отметка `agent` остаётся, echelon отказывает его первой реплике.
+(в) `cli/src/conversations.ts` (около 338) ищет строку `@vdx_by` только в `hook_additional_context`; у
+`SessionStart:resume` она лежит в `stdout` вложения `hook_success`, внутри JSON. Бриф, набранный агентом после
+`--conversation`, идёт в `lastPersonTurnAt` и `lastTurnBy: person` (echelon, 03.12 — один случай за 20.11–07.12).
+Что просят: (а) — первым, infra-hq ставит его раньше отпечатка: шаги на другой машине штабы запускают каждый день;
+`vdx ai@` передаёт отметку вызывающей стороны (например, `VDX_BY`), `startedBy` читает её раньше окружения. (б) —
+`setPaneBy` перед `respawn`. (в) — разбирать `stdout` как JSON и применять те же регулярки к `additionalContext`.
+(г) — отпечаток: опция панели `@vdx_opening` = sha256 (hex) первого промпта (UTF-8, края без пробелов, внутри подряд
+идущие пробельные — один пробел), тот же хеш в строке `--check` так, чтобы `STARTED_BY_RE` её ловил; старт человека —
+пусто. С ним echelon снимает ровно одну реплику, и отказ человеку из (б) исчезает.
+Одним выпуском с Sidetrack #7: те же функции и тот же старт.
+
+**Status:** open
+
+### #9. Сет v1.24.0 вышел 17.12, в CLI и зеркалах — v1.23.0
+
+**Возникло в:** письмо агента сета `vdx/changelog-v1-22-header-lost-outcome` (17.12), сверка 2026-12-20
+**Описание:** v1.24.0 (`66d4db6`) — в правиле `hq-idle-compaction` окно автосжатия 600K для Opus 5.5 (слово владельца
+17.12, infra-hq `hq-compact-window`); рубрика та же. `DEFAULT_BASELINE`, `cli/rubric/vdx-rubric.yaml`, манифест vdx и
+`docs/specs/vdx-environment.example.yaml` — на v1.23.0; `bundled-set` зелёный, потому что сверяет их между собой, а не с
+последним тегом сета. На машины правило приходит из профиля, не из CLI: ждёт только порядок в репозитории.
+
+**Status:** open
+
 ## Next actions
 
+- [ ] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, `setPaneBy` перед `respawn`; тесты — удалённый старт из
+      оболочки агента ставит `@vdx_by` там, ♻ и `--restart --new` обновляют её в обе стороны; живьём — шаг с lft на m3 с 🤖
+- [ ] Sidetrack #8 (в), (г): строка `@vdx_by` у resume из `stdout`; `@vdx_opening` и хеш в строке `--check`; тесты — форма
+      живого resume, совпадение хеша с нормализацией echelon
+- [ ] Sidetrack #8: итог echelon (`vdx-by-remote-start-and-opening-hash`, `vdx-by-respawn-branch`,
+      `vdx-by-line-in-resume-stdout`: имена опций, вид строки, версия) и infra-hq (`vdx-by-remote-start-live-1218`: версия)
+      — when: выпуск; check: `npm view @vodmal/vdx-cli version`
+- [ ] Sidetrack #9: сет v1.24.0 — `DEFAULT_BASELINE`, копия рубрики, манифест vdx, зеркала `docs/specs/`; строка «Сет» в
+      HANDOFF; уедет ближайшим выпуском CLI
 - [ ] Sidetrack #7: `@vdx_by_session` при `--detach` из оболочки агента; тест; выпуск; итог echelon на
       `step-launcher-address` (версия и форма поля) и t23b-program на `hq-step-closes-itself` (п. 1 — у echelon,
       п. 2 — версия Sidetrack #12 intercom-session-mode)
@@ -462,9 +506,12 @@ t23b-program (не закрывать шаг, где пишет человек) 
       (63 пробуждения, ≈21.38M из ≈39.96M, в их DL #24); ожидание фокус-сессии в whatsup — по закрытию её сессии tmux
       (`tmux has-session -t '=<сессия>'`, имя — из строки старта ▶), whatsup 0.6.34, `751b2740`; команда ожидания в vdx
       им не нужна, владельцу не носить
-- [ ] Замер «после» echelon по их DL #24 ⏰ 2026-11-28; окно у каждой HQ — с её перезапуска на whatsup 0.6.33+
+- [x] Замер «после» echelon по их DL #24 ⏰ 2026-11-28; окно у каждой HQ — с её перезапуска на whatsup 0.6.33+
       (владелец: «перезапустятся органически») — when: их письмо в цепочку `hq-heavy-work-out-count-outcome`; check:
-      `/vdm:intercom check`
+      `/vdm:intercom check` — 2026-12-08 письмо `hq-heavy-work-out-after-measure` (их DL #27, `de952c9d`; окно
+      21.11–08.12, обе машины): ход листа на m3 — 21K роста контекста вместо 60K, доля листа — 13 % вместо 25 %, ходов
+      «работа» в HQ — 1,7 в день вместо 6,4. Пик контекста не упал (t23b-program — 0,97M): его снимает только сжатие в
+      простое. Порог отдачи: субагенту — работа больше ~50K роста, focused-сессии — больше ~100K или дольше хода
 - [ ] Sidetrack #5: итог ai-dev-plugins на `wrap-before-idle-compaction` — что сделали (коммит) или почему не нужно;
       строка профиля vdx, если попросят — when: их письмо, срока нет; check: `/vdm:intercom check` — 2026-11-21 первый
       ответ (`wrap-before-idle-compaction-outcome`): взяли, их кристалл `wrap-before-compaction` (ready, основная сессия);
@@ -477,9 +524,10 @@ t23b-program (не закрывать шаг, где пишет человек) 
       (в `git-guard-line-taken-by-other-commit-shipped`): тот же дефект, что `git-guard-handoff-other-repo` (кристалл
       `vdx-push-waits`), итог придёт одним письмом на оба — 2026-11-28 итог (`git-guard-handoff-other-repo-fixed`):
       vdm-git 2.32.0, ai-dev-plugins `a371be6` — строка сессии из соседнего репо или worktree своя
-- [ ] Тест: `metadata.version` копии рубрики в CLI (`cli/rubric/vdx-rubric.yaml`) совпадает с тегом в
+- [x] Тест: `metadata.version` копии рубрики в CLI (`cli/rubric/vdx-rubric.yaml`) совпадает с тегом в
       `DEFAULT_BASELINE` — копия стояла на 1.12.0, пока `DEFAULT_BASELINE` дошёл до v1.16.1, и никто не заметил
-      (найдено 2026-11-21 при v1.17.0; содержимое совпадало, кроме версии)
+      (найдено 2026-11-21 при v1.17.0; содержимое совпадало, кроме версии) — 2026-12-07: `cli/tests/unit/bundled-set.test.ts`
+      (`ddaf345`)
 - [x] Sidetrack #6: vdx склеивает значения `--settings` всех сработавших правил в один флаг; тест — два правила с
       `--settings` дают один флаг с ключами обоих (2026-11-26, `mergeSettings` в `cli/src/ai.ts`; ключ дважды —
       позднее правило). Правило vercel — после выпуска CLI и обновления станций
