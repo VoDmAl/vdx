@@ -5,7 +5,6 @@ import {
   type Environment,
   hostLabel,
   loadEnvironment,
-  type MoveHook,
   remotePathWord,
   resolveEnvironmentPath,
   resolveProjectRoot,
@@ -13,24 +12,44 @@ import {
 } from './ai.ts';
 import {
   claudeConfigDir,
-  claudeTrusts,
+  describeAge,
   LIVE_SESSIONS_SCRIPT,
   type LiveSession,
-  describeAge,
   parseMachineReport,
-  projectDirName,
   runsInProject,
 } from './conversations.ts';
+import { personalHosts } from './memory.ts';
+import { describeSession, RESUME, settleDepsOf, start } from './move-run.ts';
 import {
-  describeMemory,
-  fixProjectMemory,
-  memoryApplies,
-  memoryState,
-  moveConversations,
-  personalHosts,
-} from './memory.ts';
+  type MoveCommand,
+  moveId,
+  type MoveItem,
+  type MoveSession,
+  parseMoveId,
+  type ShelfSteps,
+  UNFINISHED_SH,
+} from './move-state.ts';
+import {
+  describeStuck,
+  DEV_SH,
+  EXIT_MOVED,
+  EXIT_REFUSED,
+  EXIT_USAGE,
+  expandHome,
+  type Going,
+  type Machine,
+  type MoveDeps,
+  onMachine,
+  parseStuck,
+  realish,
+  runOn,
+  stuckScript,
+  tilde,
+  within,
+} from './move-steps.ts';
 import { at, dict, errorMessage, list, str } from './narrow.ts';
-import { settle, type SettleDeps, type Spot } from './settle.ts';
+import type { Finish, Prepare } from './own.ts';
+import { settle, type Spot } from './settle.ts';
 
 /**
  * `vdx move <project>… <folder>` — moves projects into a folder on every machine of
@@ -48,8 +67,9 @@ import { settle, type SettleDeps, type Spot } from './settle.ts';
  * project is in a turn, no container mounts it. An idle session is closed only after a
  * yes and is started again in the new place, in the same conversation. The Syncthing
  * folders of both paths are paused on every machine while the `mv` runs on each — else
- * one machine gets the other's deletion of the old path before its own `mv` — and
- * resumed whatever happens (DL #19). A machine whose `mv` fails puts the others back.
+ * one machine gets the other's deletion of the old path before its own `mv` (DL #19).
+ * What comes after the questions is written down as a plan (move-state.ts) and carried
+ * out by move-run.ts, in a process of its own.
  *
  * Copies: the machines of a synced folder hold one copy, each moves it, so what
  * Syncthing does not carry (`node_modules`, builds, a container's database) moves along;
@@ -57,49 +77,6 @@ import { settle, type SettleDeps, type Spot } from './settle.ts';
  * any other folder is a machine's own copy. Copies whose new places Syncthing would merge
  * cannot all go: the person picks one, the others stay where they are (DL #22).
  */
-
-export const EXIT_MOVED = 0;
-export const EXIT_USAGE = 2;
-export const EXIT_REFUSED = 3;
-export const EXIT_FAILED = 4;
-
-/** What a shell script printed and how it ended; null — the machine did not answer. */
-type Ran = { status: number; stdout: string } | null;
-
-export interface MoveDeps {
-  env: NodeJS.ProcessEnv;
-  home: string;
-  /** A person at a terminal can answer. */
-  interactive: boolean;
-  log: (line: string) => void;
-  ask: (prompt: string) => string | null;
-  /** A shell script on this machine, with HOME set to `home`. */
-  sh: (script: string) => Ran;
-  /** ssh with this argv; null when ssh is not on PATH. */
-  ssh: (args: string[]) => Ran;
-  /** A `move.after` command on this machine; its output goes to the person. Returns the exit status. */
-  hook: (command: string, env: Record<string, string>) => number;
-  /** Start the agent again in its conversation, in the new place: here (host null) or on `host`. */
-  restart: (input: {
-    host: string | null;
-    path: string;
-    conversation: string;
-    focused: boolean;
-    hq: boolean;
-  }) => number;
-  sleep: (ms: number) => void;
-  today: string;
-  /** How long to wait for Syncthing to catch up with a folder; default a minute. */
-  syncWaitMs?: number;
-  /** How long to wait for Syncthing to settle on a path two machines wrote (settle.ts); default 15 minutes. */
-  settleWaitMs?: number;
-}
-
-export interface Machine {
-  label: string;
-  /** null — this machine. */
-  host: string | null;
-}
 
 /** One project that moves: `vdx move`, or `vdx take`/`vdx shelve` with their steps on the shelf. */
 export interface Planned {
@@ -118,9 +95,9 @@ export interface Planned {
   notes?: string[];
   /**
    * After the move, on this machine, once Syncthing settled on the new place (DL #31): what the project keeps beside
-   * it on the shelf; false — failed, said.
+   * it on the shelf.
    */
-  finish?: () => boolean;
+  finish?: Finish;
   /** What `finish` leaves undone when Syncthing does not settle, and the command that does it later. */
   finishLater?: string;
   /**
@@ -130,32 +107,13 @@ export interface Planned {
   finishWrites?: string[];
   /** false: the memory path stays as it is (`vdx shelve`: the shelf is an archive; the next take sets it). */
   fixMemory?: boolean;
-  /** After the questions, before the pause, on this machine: its undo, or null — failed and said, nothing moves. */
-  prepare?: () => (() => void) | null;
+  /** After the questions, before the pause, on this machine; undone when nothing moves. */
+  prepare?: Prepare;
   /**
    * What `prepare` writes on this machine besides the old place (`<clone>.own/`, the clone a second checkout leaves its
    * refs in): settled with the old places before the pause (Sidetrack #18).
    */
   prepareWrites?: string[];
-}
-
-/**
- * What `vdx take` and `vdx shelve` do on the shelf, on every machine that has it, while the
- * folders are paused: one machine's step alone Syncthing carries wrongly — a link made on one
- * machine is lost to the others' deletion, a folder deleted on one keeps the others' ignored
- * files (claude-memory-in-project DL #28).
- */
-export interface ShelfSteps {
-  /** The shelf's folder: a machine without it gets no step here. */
-  root: string;
-  /** `vdx take`: a link at `path`, relative, to the project's new place. */
-  link?: { path: string; target: string };
-  /** `vdx take`: what stands at the link's place goes first — a second clone of the project, without its own. */
-  dropClone?: boolean;
-  /** `vdx take`: a link at the place to another target goes, if it leads into this folder (the desk). */
-  replaceLinksInto?: string;
-  /** `vdx shelve`: the link at the new place goes first, if it still has this target. */
-  unlink?: { path: string; target: string };
 }
 
 /** syncthing-caught-up's answer for one path on one machine. */
@@ -202,15 +160,8 @@ interface Probe {
   containers: { name: string; sources: string[] }[] | null;
   /** Processes whose working directory lies in a project's folder (lsof), with their parent. */
   cwds: { project: number; pid: number; ppid: number; command: string }[];
-}
-
-/** A session of a project to close before the move and start again after it. */
-interface Found {
-  machine: Machine;
-  project: number;
-  live: LiveSession;
-  /** Read when it is closed: from its process's environment. */
-  mode?: 'focused' | 'hq' | 'mail' | 'plain';
+  /** Moves this machine has a state or a note of: under way, or interrupted. */
+  unfinished: string[];
 }
 
 /** One copy of a project's folder, and where its `mv` runs. */
@@ -248,7 +199,7 @@ const stays = (): ProjectPlan => ({
 });
 /** Paths under the home directory whose content a cloud service keeps the same on every machine. */
 const CLOUD_DIRS = ['Dropbox', 'Library/CloudStorage', 'Library/Mobile Documents'];
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'tcsh']);
+export const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'tcsh']);
 const VERDICT_CODE: Record<string, number> = { 'caught-up': 0, ignored: 0, incoming: 1, outside: 2, unknown: 3 };
 
 /** This machine, then the profile's other machines (`session.machines`). */
@@ -260,113 +211,6 @@ export function profileMachines(environment: Environment, env: NodeJS.ProcessEnv
       .filter((m) => m.toLowerCase() !== hereLabel.toLowerCase())
       .map((m) => ({ label: m, host: m })),
   ];
-}
-
-/** settle.ts on the machines of a move. */
-export function settleDepsOf(deps: MoveDeps): SettleDeps {
-  return {
-    home: deps.home,
-    run: (m, script) => runOn(m, script, deps),
-    log: deps.log,
-    sleep: deps.sleep,
-    ...(deps.settleWaitMs !== undefined ? { waitMs: deps.settleWaitMs } : {}),
-    known: new Map(),
-  };
-}
-
-/**
- * After this machine's own steps — its own beside a clone or back from beside it, a clone onto the server branch, the
- * memory path: Syncthing scans where they wrote, here and on each machine with the path, and the others have it
- * (Sidetrack #18). false — not settled, said.
- */
-export function carried(spots: Spot[], settling: SettleDeps, deps: MoveDeps): boolean {
-  if (!spots.length) return true;
-  const what = [...new Set(spots.map((s) => tilde(s.path, deps.home)))].join(', ');
-  const done = settle(spots, what, settling);
-  if (done.ok) return true;
-  deps.log(`⚠ Syncthing has not carried what this machine wrote in ${what} to the others: ${done.why}`);
-  return false;
-}
-
-function runOn(m: Machine, script: string, deps: MoveDeps): Ran {
-  if (m.host === null) return deps.sh(script);
-  // A dead link is noticed in 30 s; the whole call has no limit: an `mv` onto another volume copies, for minutes
-  // (restore-after-any-crash Sidetrack #4).
-  return deps.ssh([
-    '-o',
-    'BatchMode=yes',
-    '-o',
-    'ConnectTimeout=5',
-    '-o',
-    'ServerAliveInterval=10',
-    '-o',
-    'ServerAliveCountMax=3',
-    m.host,
-    `sh -c ${shellQuote(script)}`,
-  ]);
-}
-
-/**
- * zoxide's paths under the old place, moved to the new one with their scores — on a machine whose copy moved
- * (nas-info `vdx-move-zoxide-paths`, the owner 2026-11-19: «vdx move не помешает научить ещё и в "z" находить и
- * менять пути»). zoxide 0.10 hides paths that are gone (`--all` shows them) and adds none that is not there, so
- * it runs after the machine's own `mv`. Prints `<moved> <dropped>` (a subfolder gone with the move is dropped), or
- * `skip <why>`: no zoxide, the new place not on this machine, the old one still there (a copy that stays).
- */
-export function zoxideScript(from: string, to: string, home: string): string {
-  return [
-    'command -v zoxide >/dev/null 2>&1 || { echo "skip no zoxide"; exit 0; }',
-    `from=${remotePathWord(from, home)}; to=${remotePathWord(to, home)}`,
-    '[ -d "$to" ] || { echo "skip not here"; exit 0; }',
-    '[ -e "$from" ] && { echo "skip the old place stays"; exit 0; }',
-    'list=$(zoxide query --list --score --all 2>/dev/null)',
-    'moved=0; dropped=0',
-    'while IFS= read -r line; do',
-    '  s=${line#"${line%%[! ]*}"}; score=${s%% *}; p=${s#* }',
-    '  case "$p" in "$from"|"$from"/*)',
-    '    new="$to${p#"$from"}"',
-    '    if [ -d "$new" ] && zoxide add --score "$score" -- "$new"; then moved=$((moved + 1)); else dropped=$((dropped + 1)); fi',
-    '    zoxide remove -- "$p";;',
-    '  esac',
-    'done <<EOF',
-    '$list',
-    'EOF',
-    'echo "$moved $dropped"',
-  ].join('\n');
-}
-
-/** `p` with its existing part resolved through links: the new folder may not be there yet. */
-export function realish(p: string): string {
-  const abs = path.resolve(p);
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    const up = path.dirname(abs);
-    return up === abs ? abs : path.join(realish(up), path.basename(abs));
-  }
-}
-
-export function expandHome(p: string, home: string): string {
-  return p.replace(/^~(?=$|\/)/, home);
-}
-
-export function tilde(p: string, home: string): string {
-  return p === home || p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p;
-}
-
-export function within(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent + path.sep);
-}
-
-/** A path under this home as it is on a machine with home `there`; any other path as is. */
-function onMachine(p: string, home: string, there: string | null): string {
-  const rel = path.relative(home, p);
-  return there && !rel.startsWith('..') && !path.isAbsolute(rel) ? path.join(there, rel) : p;
-}
-
-/** The tmux pane of a session, from its session file (`name:@window.%pane`). */
-function paneOf(live: LiveSession): string | null {
-  return live.tmux?.match(/\.(%\d+)$/)?.[1] ?? null;
 }
 
 const FIND_CAUGHT_UP = 'c=$(command -v syncthing-caught-up 2>/dev/null) || c="$HOME/.local/bin/syncthing-caught-up"';
@@ -383,7 +227,8 @@ function probeScript(moves: Planned[], home: string): string {
   const lines = [
     `(${LIVE_SESSIONS_SCRIPT})`,
     FIND_CAUGHT_UP,
-    'dev() { if [ "$(uname)" = Darwin ]; then stat -f %d "$1"; else stat -c %d "$1"; fi 2>/dev/null; }',
+    DEV_SH,
+    UNFINISHED_SH,
     'if command -v syncthing >/dev/null 2>&1; then',
     `  id=$(syncthing cli show system 2>/dev/null | sed -n 's/.*"myID": *"\\([^"]*\\)".*/\\1/p' | head -n 1)`,
     '  echo "myid ${id:-none}"',
@@ -483,6 +328,7 @@ function parseProbe(text: string, moves: Planned[]): Probe {
     git: new Map(),
     containers: null,
     cwds: [],
+    unfinished: [...text.matchAll(/^unfinished (\S+)$/gm)].map((m) => m[1]!).filter((id) => parseMoveId(id)),
   };
   for (const line of text.split('\n')) {
     if (line.startsWith('caught ')) {
@@ -544,84 +390,6 @@ function caughtUpProblem(code: number | undefined): string | null {
   if (code === 1) return 'Syncthing still has changes of the folder on the way';
   if (code === 3) return 'Syncthing cannot tell whether it has caught up with the folder';
   return `syncthing-caught-up answered ${code}`;
-}
-
-/**
- * Ends a session: checks the pid is still the agent, prints its mode (from the
- * process's environment, as `vdx ai` reads it), sends SIGTERM, waits up to 10 s, closes
- * its tmux pane. Exit 3 — the pid is not the agent any more; 1 — it did not end.
- */
-function endScript(live: LiveSession, agent: string): string {
-  const pane = paneOf(live);
-  return [
-    `p=${live.pid}`,
-    `ps -o args= -p $p 2>/dev/null | grep -q -- ${shellQuote(agent)} || exit 3`,
-    `if [ -r /proc/$p/environ ]; then e=$(tr '\\0' ' ' < /proc/$p/environ); else e=$(ps -E -ww -o command= -p $p 2>/dev/null); fi`,
-    'case " $e " in *" VDX_FOCUSED=1 "*) echo focused;; *" VDX_HQ=1 "*) echo hq;; *" VDX_INTERCOM=1 "*) echo mail;; *) echo plain;; esac',
-    'kill -TERM $p',
-    'i=0; while kill -0 $p 2>/dev/null && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done',
-    'kill -0 $p 2>/dev/null && exit 1',
-    ...(pane ? [`tmux kill-pane -t ${shellQuote(pane)} 2>/dev/null`] : []),
-    'exit 0',
-  ].join('; ');
-}
-
-/**
- * A link at `link.path`, made on this machine: a link already there goes first; something else only when it is
- * the second clone that goes (`drop`, a clone: `.git` in it) — else exit 3, nothing touched.
- */
-function linkScript(link: { path: string; target: string }, drop: boolean, home: string): string {
-  return [
-    `l=${remotePathWord(link.path, home)}`,
-    'if [ -L "$l" ]; then rm "$l" || exit 1',
-    `elif [ -e "$l" ]; then ${drop ? '[ -e "$l/.git" ] || exit 3; rm -rf "$l" || exit 1' : 'exit 3'}; fi`,
-    `mkdir -p "\${l%/*}" && ln -s ${shellQuote(link.target)} "$l"`,
-  ].join('\n');
-}
-
-/** The link at the new place goes, if it is still a link with this target; else exit 3. */
-function unlinkScript(link: { path: string; target: string }, home: string): string {
-  return `l=${remotePathWord(link.path, home)}; [ -L "$l" ] && [ "$(readlink "$l")" = ${shellQuote(link.target)} ] || exit 3; rm "$l"`;
-}
-
-/** A second checkout's folder goes: only a git repository (`.git` a folder in it), else exit 3; `check` — only that. */
-function dropScript(from: string, home: string, check = false): string {
-  return `p=${remotePathWord(from, home)}; [ -d "$p/.git" ] || exit 3${check ? '' : '; rm -rf "$p"'}`;
-}
-
-function mvScript(from: string, to: string, home: string): string {
-  return `mkdir -p ${remotePathWord(path.dirname(to), home)} && mv ${remotePathWord(from, home)} ${remotePathWord(to, home)}`;
-}
-
-/** `.claude.json` of Claude Code: in CLAUDE_CONFIG_DIR, else the home directory. */
-function claudeJson(env: NodeJS.ProcessEnv, home: string): string {
-  const dir = env['CLAUDE_CONFIG_DIR']?.trim();
-  return path.join(dir ? path.resolve(dir.replace(/^~(?=$|\/)/, home)) : home, '.claude.json');
-}
-
-/**
- * The old folder's record in Claude Code's `.claude.json`, trust and all, under the new
- * path: the person's own earlier answer, not one given for them (DL #18). Written through
- * a link (the file may live in a synced folder), by a rename next to it.
- */
-function carryTrust(from: string, to: string, env: NodeJS.ProcessEnv, home: string): void {
-  const file = fs.realpathSync(claudeJson(env, home));
-  const data = dict(JSON.parse(fs.readFileSync(file, 'utf8')));
-  if (!data) throw new Error(`${file} holds no JSON object`);
-  const projects = dict(data['projects']) ?? {};
-  projects[to.normalize('NFC')] = { ...(dict(projects[from.normalize('NFC')]) ?? {}), hasTrustDialogAccepted: true };
-  data['projects'] = projects;
-  const tmp = `${file}.vdx-move-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: fs.statSync(file).mode });
-  fs.renameSync(tmp, file);
-}
-
-function settingsChanged(root: string): boolean {
-  const run = (args: string[]) => spawnSync('git', ['-C', root, ...args], { stdio: 'ignore' }).status;
-  return (
-    run(['ls-files', '--error-unmatch', '.claude/settings.json']) === 0 &&
-    run(['diff', '--quiet', '--', '.claude/settings.json']) === 1
-  );
 }
 
 /**
@@ -688,23 +456,6 @@ export function worktreeMain(dir: string): string | null {
   return realish(path.basename(gitDir) === '.git' ? path.dirname(gitDir) : gitDir);
 }
 
-/** Where `p` is once the moves are done: under a moved folder, its new place; else where it was. */
-function afterMoves(p: string, moves: Planned[]): string {
-  const mv = moves.find((m) => within(p, m.from));
-  return mv ? mv.to + p.slice(mv.from.length) : p;
-}
-
-/** Run in the main repository's place: the links of every worktree there, both ends; a missing one is passed by. */
-function repairScript(main: string, worktrees: string[], home: string): string {
-  const words = worktrees.map((w) => remotePathWord(w, home)).join(' ');
-  return `cd ${remotePathWord(main, home)} 2>/dev/null || exit 0; set --; for w in ${words}; do [ -e "$w" ] && set -- "$@" "$w"; done; git worktree repair "$@" >/dev/null`;
-}
-
-function describeSession(f: Found): string {
-  const where = f.live.tmux ? f.live.tmux.replace(/:.*$/, '') : `pid ${f.live.pid}`;
-  return `${where} on ${f.machine.label} (${f.live.status ?? 'no status'}, conversation ${f.live.conversation.slice(0, 8)})`;
-}
-
 /** The profile, or null after its error is said (exit 2). */
 export function loadProfile(verb: string, deps: MoveDeps): Environment | null {
   const profilePath = resolveEnvironmentPath(deps.env, deps.home);
@@ -766,16 +517,73 @@ export function runMove(
     log('nothing moved');
     return EXIT_USAGE;
   }
-  return carryOut({ verb: 'move', moves, environment, dryRun: input.dryRun, into: `${tilde(folder, home)}/` }, deps);
+  return carryOut(
+    { verb: 'move', command: { folder }, moves, environment, dryRun: input.dryRun, into: `${tilde(folder, home)}/` },
+    deps,
+  );
+}
+
+/** A probe of a machine, or null — it does not answer. */
+export function probeOn(m: Machine, moves: Planned[], deps: MoveDeps): Probe | null {
+  const ran = runOn(m, probeScript(moves, deps.home), deps);
+  return ran && ran.status === 0 ? parseProbe(ran.stdout, moves) : null;
 }
 
 /**
- * The checks on every machine, the plan, the questions, then the move: sessions closed, folders paused,
- * `mv` (and the shelf's steps) on every machine, resumed; conversations, trust, memory path, zoxide,
- * `move.after`; sessions started again. Shared by `vdx move`, `vdx take` and `vdx shelve`.
+ * What the deletions of the move would stop at, on every machine, before anything changes: the old place where `mv`
+ * copies onto another volume and then deletes, a second checkout or a second clone that goes; where `mv` only renames —
+ * the folder itself (infra-hq `take-mv-fail-half-moved`).
+ */
+function stuckRefusals(
+  moves: Planned[],
+  plans: ProjectPlan[],
+  machines: Machine[],
+  probes: Map<Machine, Probe>,
+  deps: MoveDeps,
+): string[] {
+  const { home } = deps;
+  const out: string[] = [];
+  for (const m of machines) {
+    const p = probes.get(m)!;
+    const going: (Going & { name: string })[] = moves.flatMap((mv, i) => {
+      const link = mv.shelf?.link;
+      return [
+        ...(!mv.stay && plans[i]!.chosen.some((c) => c.mvOn.includes(m))
+          ? [{ name: mv.name, path: mv.from, whole: mv.drop === true || p.otherVolume.has(i) }]
+          : []),
+        ...(link && mv.shelf?.dropClone && p.linkTaken.has(i)
+          ? [{ name: `${mv.name}: its second clone`, path: link.path, whole: true }]
+          : []),
+      ];
+    });
+    if (!going.length) continue;
+    const ran = runOn(m, stuckScript(going, home), deps);
+    if (!ran || ran.status !== 0) {
+      out.push(`${m.label}: no answer to what there cannot be deleted`);
+      continue;
+    }
+    for (const [n, stuck] of parseStuck(ran.stdout))
+      out.push(
+        `${going[n]!.name} on ${m.label} — mv would stop half-way: ${describeStuck(stuck, onMachine(going[n]!.path, home, p.home))}`,
+      );
+  }
+  return out;
+}
+
+/**
+ * The checks on every machine, the plan, the questions; then the plan is written down and carried out (move-run.ts):
+ * sessions closed, folders paused, `mv` (and the shelf's steps) on every machine, resumed; conversations, trust, memory
+ * path, zoxide, `move.after`; sessions started again. Shared by `vdx move`, `vdx take` and `vdx shelve`.
  */
 export function carryOut(
-  input: { verb: string; moves: Planned[]; environment: Environment; dryRun: boolean; into: string },
+  input: {
+    verb: string;
+    command: MoveCommand;
+    moves: Planned[];
+    environment: Environment;
+    dryRun: boolean;
+    into: string;
+  },
   deps: MoveDeps,
 ): number {
   const { log, home } = deps;
@@ -789,12 +597,8 @@ export function carryOut(
 
   // The checks, on every machine, before anything changes.
   const probes = new Map<Machine, Probe>();
-  const probe = (m: Machine): Probe | null => {
-    const ran = runOn(m, probeScript(moves, home), deps);
-    return ran && ran.status === 0 ? parseProbe(ran.stdout, moves) : null;
-  };
   for (const m of machines) {
-    const p = probe(m);
+    const p = probeOn(m, moves, deps);
     if (!p) {
       log(
         `vdx ${input.verb}: ${m.label} does not answer over ssh — its sessions and its copy of the folder cannot be checked; nothing moved`,
@@ -802,6 +606,20 @@ export function carryOut(
       return EXIT_REFUSED;
     }
     probes.set(m, p);
+  }
+  // One move at a time: what an interrupted one left — folders paused, a project half-way — is put right first. The
+  // other checks would name only what follows from it.
+  const unfinished = new Set(machines.flatMap((m) => probes.get(m)!.unfinished));
+  for (const id of unfinished) {
+    const { verb, host } = parseMoveId(id)!;
+    const on = machines.filter((m) => probes.get(m)!.unfinished.includes(id)).map((m) => m.label);
+    log(
+      `✗ a vdx ${verb} started on ${host} has not ended, ${on.join(' and ')} wait${on.length > 1 ? '' : 's'} for it — on ${host}: ${RESUME} goes on with it`,
+    );
+  }
+  if (unfinished.size) {
+    log('nothing moved');
+    return EXIT_REFUSED;
   }
   const sync = (m: Machine, i: number) => probes.get(m)!.sync.get(i);
   // Changes on the way are waited for, a minute at most.
@@ -815,7 +633,7 @@ export function carryOut(
       if (!pending || Date.now() >= waitUntil) break;
       log(`… Syncthing on ${m.label} has changes on the way — waiting`);
       deps.sleep(SYNC_POLL_MS);
-      const again = probe(m);
+      const again = probeOn(m, moves, deps);
       if (again) probes.set(m, again);
     }
   }
@@ -846,7 +664,7 @@ export function carryOut(
   const affected = (i: number) => new Set(plans[i]!.chosen.flatMap((c) => c.machines));
   const mvOn = (i: number) => plans[i]!.chosen.flatMap((c) => c.mvOn);
 
-  const sessions: Found[] = [];
+  const sessions: MoveSession[] = [];
   const lines: string[][] = moves.map(() => []);
   moves.forEach((mv, i) => {
     const plan = plans[i]!;
@@ -876,7 +694,7 @@ export function carryOut(
     for (const m of at) {
       const p = probes.get(m)!;
       const ours = p.sessions.filter((live) => runsInProject(live, p.home, mv.from, home));
-      for (const live of ours) sessions.push({ machine: m, project: i, live });
+      for (const live of ours) sessions.push({ machine: m.label, project: i, live });
       const old = onMachine(mv.from, home, p.home);
       for (const c of p.containers ?? [])
         for (const src of c.sources)
@@ -911,10 +729,11 @@ export function carryOut(
     }
     for (const m of mv.drop ? [] : movers)
       if (probes.get(m)!.otherVolume.has(i))
-        lines[i]!.push(`another volume on ${m.label}: mv copies, then deletes — slow, and not undone halfway`);
+        lines[i]!.push(`another volume on ${m.label}: mv copies, then deletes — slow`);
   });
   // git worktree links, by absolute paths: repaired after the mv (worktreeGroups).
   const worktrees = worktreeGroups(moves.filter((mv) => !mv.stay && !mv.drop));
+  if (!refusals.length) refusals.push(...stuckRefusals(moves, plans, machines, probes, deps));
   const nameOf = (p: string) => path.basename(p);
   for (const [main, wts] of worktrees) {
     const mi = moves.findIndex((mv) => mv.from === main);
@@ -929,7 +748,8 @@ export function carryOut(
     }
   }
   const busy = sessions.filter((s) => s.live.status !== 'idle');
-  for (const s of busy) refusals.push(`a session of ${moves[s.project]!.name} is not idle: ${describeSession(s)}`);
+  for (const s of busy)
+    refusals.push(`a session of ${moves[s.project]!.name} is not idle: ${describeSession(s.machine, s.live)}`);
   const noSync = machines.filter((m) => !probes.get(m)!.caughtUp);
 
   log(`vdx ${input.verb} — ${moves.length} project(s) → ${input.into}`);
@@ -974,7 +794,7 @@ export function carryOut(
     for (const r of plan.receivers.filter((m) => !plan.chosen.some((c) => c.machines.includes(m))))
       log(`    ${r.label} gets it through Syncthing — without what Syncthing ignores (node_modules and the like)`);
     for (const l of lines[i]!) log(`    ${l}`);
-    for (const s of sessions.filter((x) => x.project === i)) log(`    session: ${describeSession(s)}`);
+    for (const s of sessions.filter((x) => x.project === i)) log(`    session: ${describeSession(s.machine, s.live)}`);
   });
   for (const m of noSync) log(`  note: no syncthing-caught-up on ${m.label} — Syncthing not checked there`);
   const hooks = (environment.move?.after ?? []).filter((h) => !h.when_exists || fs.existsSync(expand(h.when_exists)));
@@ -1055,349 +875,97 @@ export function carryOut(
     }
   }
 
-  // Trust is read before the folder goes: Claude Code finds it by the path.
-  const trusted = moves.map((mv) => claudeTrusts(mv.from, deps.env, home) === true);
-
-  const closed: Found[] = [];
-  const startAgain = (place: (f: Found) => string) => {
-    for (const f of closed) {
-      if (f.mode === 'mail') {
-        log(`  ${describeSession(f)}: the intercom session — the next letter starts it`);
-        continue;
-      }
-      const status = deps.restart({
-        host: f.machine.host,
-        path: place(f),
-        conversation: f.live.conversation,
-        focused: f.mode === 'focused',
-        hq: f.mode === 'hq',
-      });
-      log(`${status === 0 ? '✓' : '✗'} started again: ${describeSession(f)}${status === 0 ? '' : ` — exit ${status}`}`);
-    }
-  };
-  for (const f of sessions) {
-    const ran = runOn(f.machine, endScript(f.live, agent), deps);
-    if (!ran || ran.status !== 0) {
-      log(`✗ could not close ${describeSession(f)}${ran ? ` (exit ${ran.status})` : ' — no answer'}`);
-      startAgain((x) => moves[x.project]!.from);
-      log('nothing moved');
-      return EXIT_FAILED;
-    }
-    const mode = ran.stdout.trim().split('\n').pop();
-    f.mode = mode === 'focused' || mode === 'hq' || mode === 'mail' ? mode : 'plain';
-    closed.push(f);
-    log(`✓ closed ${describeSession(f)}`);
-  }
-
-  let shelfFailed = false;
-  // What goes beside the shelf's clones before the pause (a second clone's ignored files); undone if nothing moves.
-  // Per project; gone once its steps on the shelf begin — from then on the set is all that is left of those files.
-  const undos = new Map<number, () => void>();
-  const undoPrepared = () => {
-    for (const u of undos.values()) u();
-    undos.clear();
-  };
-  for (const [i, mv] of moves.entries()) {
-    if (!mv.prepare) continue;
-    const undo = mv.prepare();
-    if (!undo) {
-      undoPrepared();
-      startAgain((x) => moves[x.project]!.from);
-      log('nothing moved');
-      return EXIT_FAILED;
-    }
-    undos.set(i, undo);
-  }
-  // Again once the sessions are closed and the prepared steps made: the copies are one version on every machine that
-  // moves them when the pause starts, so each mv makes the same thing everywhere. A folder that goes is deleted on
-  // each machine: its copies need not be one version. What the prepared steps wrote beside the old places — scanned
-  // here and on every machine with it: Syncthing may not watch that folder here (Sidetrack #18).
-  const prepared = [...new Set(moves.flatMap((mv, i) => (undos.has(i) ? (mv.prepareWrites ?? []) : [])))].map(
-    (p): Spot => ({ path: p, machines }),
-  );
-  const before = settle(
-    [...toMove, ...prepared],
-    [what, ...prepared.map((s) => tilde(s.path, home))].filter(Boolean).join(', '),
-    settling,
-  );
-  if (!before.ok) {
-    log(`✗ Syncthing has not settled the folder(s) to move: ${before.why} — their copies may differ`);
-    undoPrepared();
-    startAgain((x) => moves[x.project]!.from);
-    log('nothing moved');
-    return EXIT_FAILED;
-  }
-  // Pause every folder involved on every machine that has it; resume whatever happens.
-  const toPause = new Map<Machine, Set<string>>();
-  for (const plan of plans) for (const [m, f] of plan.pause) toPause.set(m, new Set([...(toPause.get(m) ?? []), ...f]));
-  const paused: [Machine, string][] = [];
-  const resume = () => {
-    for (const [m, f] of paused.splice(0)) {
-      const ran = runOn(m, `syncthing cli config folders ${shellQuote(f)} paused set false`, deps);
-      log(
-        ran && ran.status === 0
-          ? `▶ ${f} resumed on ${m.label}`
-          : `✗ ${f} stays paused on ${m.label} — resume it: syncthing cli config folders ${shellQuote(f)} paused set false`,
-      );
-    }
-  };
-  const interrupted = () => {
-    resume();
-    process.exit(130);
-  };
-  process.on('SIGINT', interrupted);
-  try {
-    for (const [m, folders] of toPause)
-      for (const f of folders) {
-        const q = shellQuote(f);
-        const ran = runOn(
-          m,
-          `syncthing cli config folders ${q} paused set true && [ "$(syncthing cli config folders ${q} paused get)" = true ]`,
-          deps,
-        );
-        if (!ran || ran.status !== 0) {
-          log(`✗ could not pause ${f} on ${m.label}${ran ? ` (exit ${ran.status})` : ' — no answer'}`);
-          resume();
-          undoPrepared();
-          startAgain((x) => moves[x.project]!.from);
-          log('nothing moved');
-          return EXIT_FAILED;
-        }
-        paused.push([m, f]);
-        log(`⏸ ${f} paused on ${m.label}`);
-      }
-
-    const done = new Set<number>();
-    const failedBack = () => {
-      resume();
-      undoPrepared();
-      startAgain((x) => (done.has(x.project) ? moves[x.project]!.to : moves[x.project]!.from));
-      return EXIT_FAILED;
-    };
-    for (const [i, mv] of moves.entries()) {
-      // vdx shelve: the link at the new place goes first, on every machine that has it; put back if the mv fails.
-      const unlink = mv.shelf?.unlink;
-      const unlinked: Machine[] = [];
-      const relink = () => {
-        for (const m of unlinked) {
-          const ran = runOn(m, linkScript(unlink!, false, home), deps);
-          log(
-            ran && ran.status === 0
-              ? `  the link ${tilde(unlink!.path, home)} is back on ${m.label}`
-              : `  ✗ the link ${tilde(unlink!.path, home)} is not back on ${m.label}: ln -s ${shellQuote(unlink!.target)} ${shellQuote(unlink!.path)}`,
-          );
-        }
-      };
-      if (unlink)
-        for (const m of machines.filter((x) => probes.get(x)!.destLink.get(i) === unlink.target)) {
-          const ran = runOn(m, unlinkScript(unlink, home), deps);
-          if (ran && ran.status === 0) {
-            unlinked.push(m);
-            continue;
-          }
-          log(
-            `✗ ${mv.name}: the link ${tilde(unlink.path, home)} on ${m.label} did not go${ran ? ` (exit ${ran.status})` : ' — no answer'}`,
-          );
-          relink();
-          return failedBack();
-        }
-      if (mv.drop) {
-        // Every machine's copy is the repository it should be before any goes; else nothing goes, the kept is undone.
-        for (const m of mvOn(i)) {
-          const ran = runOn(m, dropScript(mv.from, home, true), deps);
-          if (ran && ran.status === 0) continue;
-          log(
-            `✗ ${mv.name}: on ${m.label} ${tilde(onMachine(mv.from, home, probes.get(m)!.home), probes.get(m)!.home ?? home)} is no git repository${ran ? '' : ' — no answer'}; nothing goes`,
-          );
-          return failedBack();
-        }
-        // What it kept is in the clone and beside it; from the first rm on it is all that is left of the folder.
-        undos.delete(i);
-        const gone: string[] = [];
-        for (const m of mvOn(i)) {
-          const ran = runOn(m, dropScript(mv.from, home), deps);
-          if (ran && ran.status === 0) gone.push(m.label);
-          else {
-            shelfFailed = true;
-            log(
-              `✗ ${mv.name}: not removed on ${m.label}${ran ? ` (exit ${ran.status})` : ' — no answer'} — there: rm -rf ${shellQuote(onMachine(mv.from, home, probes.get(m)!.home))}`,
-            );
-          }
-        }
-        done.add(i);
-        if (gone.length) log(`✓ ${mv.name}: ${tilde(mv.from, home)} gone on ${gone.join(', ')}`);
-      } else if (!mv.stay) {
-        const movedOn: Machine[] = [];
-        for (const m of mvOn(i)) {
-          const ran = runOn(m, mvScript(mv.from, mv.to, home), deps);
-          if (ran && ran.status === 0) {
-            movedOn.push(m);
-            continue;
-          }
-          log(`✗ ${mv.name}: mv on ${m.label} failed${ran ? ` (exit ${ran.status})` : ' — no answer'}`);
-          for (const back of movedOn) {
-            const undo = runOn(back, `mv ${remotePathWord(mv.to, home)} ${remotePathWord(mv.from, home)}`, deps);
-            log(
-              undo && undo.status === 0
-                ? `  put back on ${back.label}`
-                : `  ✗ could not put it back on ${back.label}: ${tilde(mv.to, home)} → ${tilde(mv.from, home)} by hand`,
-            );
-          }
-          relink();
-          return failedBack();
-        }
-        done.add(i);
-        log(
-          `✓ ${mv.name}: ${tilde(mv.from, home)} → ${tilde(mv.to, home)} on ${movedOn.map((m) => m.label).join(', ')}`,
-        );
-      }
-      // vdx take: the link on the shelf, on every machine that has the shelf — the project is in place either way.
-      const link = mv.shelf?.link;
-      if (link) {
-        undos.delete(i);
-        const ok: string[] = [];
-        for (const m of machines.filter((x) => probes.get(x)!.shelf.has(i))) {
-          if (probes.get(m)!.link.get(i) === link.target) {
-            ok.push(m.label);
-            continue;
-          }
-          const ran = runOn(m, linkScript(link, mv.shelf?.dropClone === true, home), deps);
-          if (ran && ran.status === 0) ok.push(m.label);
-          else {
-            shelfFailed = true;
-            log(
-              `✗ ${mv.name}: no link ${tilde(link.path, home)} on ${m.label}${ran ? ` (exit ${ran.status})` : ' — no answer'} — vdx take ${shellQuote(mv.to)} makes it`,
-            );
-          }
-        }
-        if (ok.length) log(`✓ ${mv.name}: link ${tilde(link.path, home)} → ${link.target} on ${ok.join(', ')}`);
-      }
-    }
-    // While the folders are paused, on every machine that moved one end: each fixes its own copy.
-    for (const [main, wts] of worktrees) {
-      const ends = moves.flatMap((mv, i) => (mv.from === main || wts.has(mv.from) ? [i] : []));
-      const newMain = afterMoves(main, moves);
-      const newWts = [...wts].map((w) => afterMoves(w, moves));
-      const ok: string[] = [];
-      for (const m of [...new Set(ends.flatMap((i) => mvOn(i)))]) {
-        const ran = runOn(m, repairScript(newMain, newWts, home), deps);
-        if (ran && ran.status === 0) ok.push(m.label);
-        else
-          log(
-            `✗ worktrees of ${nameOf(main)} on ${m.label}: git worktree repair failed${ran ? ` (exit ${ran.status})` : ' — no answer'} — ` +
-              `there: git -C ${shellQuote(newMain)} worktree repair ${newWts.map((w) => shellQuote(w)).join(' ')}`,
-          );
-      }
-      if (ok.length) log(`✓ worktrees of ${nameOf(main)}: links repaired on ${ok.join(', ')}`);
-    }
-  } finally {
-    resume();
-    process.off('SIGINT', interrupted);
-  }
-
-  // This machine's own steps in the new places — its own beside the clone, back from beside it, the memory path —
-  // wait until Syncthing on the machines that moved a place has seen every mv: else they make a second version of
-  // what the other machines moved (DL #31). A project in its place: every machine with it.
-  const ctx = { env: deps.env, home };
-  const fixesMemory = (mv: Planned) =>
-    !mv.stay &&
-    mv.fixMemory !== false &&
-    fs.existsSync(mv.to) &&
-    memoryApplies(mv.to, ctx) &&
-    memoryState(mv.to, ctx).kind === 'moved';
-  const ownSteps = moves.flatMap((mv, i) => (mv.finish || fixesMemory(mv) ? [i] : []));
-  const after = settle(
-    ownSteps.map((i): Spot => ({ path: moves[i]!.to, machines: moves[i]!.stay ? machines : mvOn(i) })),
-    ownSteps.map((i) => tilde(moves[i]!.to, home)).join(', '),
-    settling,
-  );
-  const later = new Set(after.ok ? [] : ownSteps);
-  if (!after.ok) {
-    shelfFailed = true;
-    log(`⚠ Syncthing has not settled the moved folder(s): ${after.why}`);
-  }
-  // Where this machine wrote alone after the pause: scanned and carried before the command ends.
-  const wrote: Spot[] = [];
-  const wroteIn = (i: number, extra: string[] = []) => {
-    const mv = moves[i]!;
-    wrote.push({ path: mv.to, machines: mv.stay ? machines : mvOn(i) }, ...extra.map((p) => ({ path: p, machines })));
-  };
-  for (const [i, mv] of moves.entries()) {
+  const now = new Date();
+  const labels = (of: Machine[]) => of.map((m) => m.label);
+  const items = moves.map((mv, i): MoveItem => {
     const plan = plans[i]!;
-    // What the project keeps beside it on the shelf, before the memory path is read: vdx take brings back
-    // settings.local.json and an ignored .claude/memory/ first.
-    if (later.has(i) && mv.finish) log(`⚠ ${mv.name}: ${mv.finishLater ?? 'its own steps are not done'}`);
-    else if (mv.finish) {
-      if (!mv.finish()) shelfFailed = true;
-      wroteIn(i, mv.finishWrites);
-    }
-    if (mv.stay) continue;
-    // What Claude Code files by the path. The conversations first: without a memory path
-    // set, `vdx doctor --fix` would not take them along.
-    const projects = path.join(claudeConfigDir(deps.env, home), 'projects');
-    const oldDir = path.join(projects, projectDirName(mv.from));
-    try {
-      if (fs.existsSync(oldDir))
-        log(`  ${moveConversations(oldDir, path.join(projects, projectDirName(mv.to)), deps.today)}`);
-      if (trusted[i] && claudeTrusts(mv.to, deps.env, home) === false) {
-        carryTrust(mv.from, mv.to, deps.env, home);
-        log(
-          claudeTrusts(mv.to, deps.env, home)
-            ? '  Claude Code trusts the new folder, as it did the old one'
-            : '  ✗ the trust record did not stay in .claude.json — a running Claude Code wrote over it; the first start here asks',
-        );
-      }
-      // A second checkout that went: the clone it left its own in is not where its memory goes.
-      if (!mv.drop && fs.existsSync(mv.to) && memoryApplies(mv.to, ctx)) {
-        const state = memoryState(mv.to, ctx);
-        if (state.kind === 'moved' && mv.fixMemory !== false && later.has(i))
-          log(
-            `  ⚠ the memory path still leads to the old place — once Syncthing has settled: vdx doctor --fix ${shellQuote(tilde(mv.to, home))}`,
-          );
-        else if (state.kind === 'moved' && mv.fixMemory !== false) {
-          const fixed = fixProjectMemory(mv.to, state, ctx, {
-            ask: () => null,
-            log,
-            today: deps.today,
-            personalHosts: personalHosts(environment.git?.personal_hosts),
-          });
-          for (const line of fixed) if (!line.startsWith('sessions of this project')) log(`  ${line}`);
-          wroteIn(i);
-        }
-        log(`  memory: ${describeMemory(memoryState(mv.to, ctx), ctx)}`);
-        if (settingsChanged(mv.to)) log('  commit .claude/settings.json with the project: the memory path in it moved');
-      }
-    } catch (e) {
-      log(`  ✗ ${errorMessage(e)} — vdx doctor --fix ${shellQuote(mv.to)}`);
-    }
-    // A copy Syncthing does not keep together with this machine's has a memory path of its own.
-    const hereFolder = sync(here, i)?.to.folder ?? null;
-    for (const m of mvOn(i).filter((x) => x !== here)) {
-      const f = sync(m, i)?.to.folder ?? null;
-      if (!f || f !== hereFolder)
-        log(
-          `  on ${m.label}: its copy's memory path — vdx doctor --fix ${shellQuote(onMachine(mv.to, home, probes.get(m)!.home))}`,
-        );
-    }
-    for (const c of plan.copies.filter((x) => !plan.chosen.includes(x)))
-      for (const m of c.machines) {
-        const old = onMachine(mv.from, home, probes.get(m)!.home);
-        log(
-          plan.receivers.includes(m)
-            ? `  ${m.label} keeps its own copy in ${old}; once the project has come there through Syncthing, remove it: rm -rf ${shellQuote(old)}`
-            : `  ${m.label} keeps its own copy in ${old}`,
-        );
-      }
-    zoxideOn([...probes.keys()], mv, probes, deps);
-    for (const h of hooks) runHook(h, mv, deps);
-  }
-  // Before the sessions start again — one on another machine reads the memory path there — and before the command
-  // says it is done: a folder Syncthing does not watch here (the shelf on m3) shows this machine's writes to the
-  // others only at its next full rescan, a day later (infra-hq `settle-after-own-unscanned`, Sidetrack #18).
-  if (!carried(wrote, settling, deps)) shelfFailed = true;
+    const unlink = mv.shelf?.unlink;
+    const link = mv.shelf?.link;
+    const shelves = link ? machines.filter((m) => probes.get(m)!.shelf.has(i)) : [];
+    const linked = shelves.filter((m) => probes.get(m)!.link.get(i) === link!.target);
+    return {
+      name: mv.name,
+      from: mv.from,
+      to: mv.to,
+      stay: mv.stay === true,
+      drop: mv.drop === true,
+      ...(mv.shelf ? { shelf: mv.shelf } : {}),
+      fixMemory: mv.fixMemory !== false,
+      ...(mv.prepare ? { prepare: mv.prepare } : {}),
+      ...(mv.finish ? { finish: mv.finish } : {}),
+      ...(mv.finishLater ? { finishLater: mv.finishLater } : {}),
+      finishWrites: mv.finishWrites ?? [],
+      prepareWrites: mv.prepareWrites ?? [],
+      mvOn: labels(mvOn(i)),
+      unlinkOn: unlink ? labels(machines.filter((m) => probes.get(m)!.destLink.get(i) === unlink.target)) : [],
+      linkOn: labels(shelves.filter((m) => !linked.includes(m))),
+      linkedOn: labels(linked),
+      after: staysBehind(mv, i, plan, mvOn(i), here, probes, home),
+    };
+  });
+  return start(
+    {
+      id: moveId(input.verb, here.label, now),
+      verb: input.verb,
+      since: now.toISOString(),
+      host: here.label,
+      pid: null,
+      started: null,
+      names: moves.map((mv) => mv.name),
+      folders: [...new Set(plans.flatMap((p) => [...(p.pause.get(here) ?? [])]))],
+      command: input.command,
+      stage: 'prepare',
+      today: deps.today,
+      agent,
+      machines,
+      homes: Object.fromEntries(machines.map((m) => [m.label, probes.get(m)!.home])),
+      moves: items,
+      pause: machines.flatMap((m) =>
+        [...new Set(plans.flatMap((p) => [...(p.pause.get(m) ?? [])]))].map((folder) => ({
+          machine: m.label,
+          folder,
+        })),
+      ),
+      paused: [],
+      worktrees: [...worktrees].map(([main, linked]) => ({ main, linked: [...linked] })),
+      sessions,
+      hooks: hooks.map((h) => ({ name: h.name, command: h.command })),
+      personalHosts: personalHosts(environment.git?.personal_hosts),
+      trusted: [],
+      failed: false,
+    },
+    deps,
+  );
+}
 
-  startAgain((x) => moves[x.project]!.to);
-  return shelfFailed ? EXIT_FAILED : EXIT_MOVED;
+/** Said once the project has moved: the copies that stay where they were, a memory path vdx does not set from here. */
+function staysBehind(
+  mv: Planned,
+  i: number,
+  plan: ProjectPlan,
+  movers: Machine[],
+  here: Machine,
+  probes: Map<Machine, Probe>,
+  home: string,
+): string[] {
+  if (mv.stay) return [];
+  const folderOn = (m: Machine) => probes.get(m)!.sync.get(i)?.to.folder ?? null;
+  const there = (m: Machine, p: string) => onMachine(p, home, probes.get(m)!.home);
+  return [
+    // A copy Syncthing does not keep together with this machine's has a memory path of its own.
+    ...movers
+      .filter((m) => m !== here && (!folderOn(m) || folderOn(m) !== folderOn(here)))
+      .map((m) => `on ${m.label}: its copy's memory path — vdx doctor --fix ${shellQuote(there(m, mv.to))}`),
+    ...plan.copies
+      .filter((c) => !plan.chosen.includes(c))
+      .flatMap((c) => c.machines)
+      .map((m) => {
+        const old = there(m, mv.from);
+        return plan.receivers.includes(m)
+          ? `${m.label} keeps its own copy in ${old}; once the project has come there through Syncthing, remove it: rm -rf ${shellQuote(old)}`
+          : `${m.label} keeps its own copy in ${old}`;
+      }),
+  ];
 }
 
 /** The shelf's steps in the plan: the link to make (or already there), what goes first. */
@@ -1588,32 +1156,6 @@ function describeCopy(c: Copy, i: number, probes: Map<Machine, Probe>, here: Mac
   return `${who} — ${kind}${state}${c.machines.includes(here) ? '   ← where you are' : ''}`;
 }
 
-/** `zoxideScript` on each machine, said in one line: where paths moved, where it was skipped and why. */
-function zoxideOn(machines: Machine[], mv: Planned, probes: Map<Machine, Probe>, deps: MoveDeps): void {
-  const moved: string[] = [];
-  const failed: string[] = [];
-  for (const m of machines) {
-    const there = probes.get(m)?.home ?? deps.home;
-    const ran = runOn(
-      m,
-      zoxideScript(onMachine(mv.from, deps.home, there), onMachine(mv.to, deps.home, there), there),
-      deps,
-    );
-    const out = ran?.stdout.trim() ?? '';
-    const counts = /^(\d+) (\d+)$/.exec(out);
-    if (!ran || ran.status !== 0) failed.push(`${m.label}${ran ? ` (exit ${ran.status})` : ' (no answer)'}`);
-    else if (counts && (counts[1] !== '0' || counts[2] !== '0'))
-      moved.push(`${m.label} ${counts[1]}${counts[2] !== '0' ? ` (${counts[2]} gone)` : ''}`);
-  }
-  if (moved.length) deps.log(`  zoxide: paths under it moved — ${moved.join(', ')}`);
-  for (const f of failed) deps.log(`  ✗ zoxide on ${f}: its paths still lead to ${tilde(mv.from, deps.home)}`);
-}
-
-function runHook(h: MoveHook, mv: Planned, deps: MoveDeps): void {
-  const status = deps.hook(h.command, { VDX_MOVE_FROM: mv.from, VDX_MOVE_TO: mv.to });
-  deps.log(`${status === 0 ? '✓' : '✗'} ${h.name} (move.after)${status === 0 ? '' : ` — exit ${status}`}`);
-}
-
 export function defaultMoveDeps(base: {
   env: NodeJS.ProcessEnv;
   home: string;
@@ -1622,6 +1164,7 @@ export function defaultMoveDeps(base: {
   ask: (prompt: string) => string | null;
   sleep: (ms: number) => void;
   restart: MoveDeps['restart'];
+  detach?: MoveDeps['detach'];
 }): MoveDeps {
   const shell = (script: string, extra: Record<string, string> = {}, capture = true) => {
     // From /: a probe started in the project would find its own processes working there.

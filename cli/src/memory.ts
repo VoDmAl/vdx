@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { remoteParts } from './author.ts';
 import { claudeConfigDir, claudeTrusts, projectDirName } from './conversations.ts';
 import { githubToken, machineIo, type HostingIo } from './hosting.ts';
+import { carryTrustHere, trustToCarry } from './trust.ts';
 import { at, dict, errorMessage, list, str } from './narrow.ts';
 
 /**
@@ -538,14 +539,25 @@ export function fixMemory(projectRoot: string, state: MemoryState, ctx: MemoryCt
         const here = path.join(claudeConfigDir(ctx.env, ctx.home), 'projects', projectDirName(root));
         done.push(moveConversations(state.conversations, here, opts.today));
       }
-      // Claude Code trusts a folder by its path: the moved one is new to it (Sidetrack #2).
-      if (state.kind === 'moved' && claudeTrusts(root, ctx.env, ctx.home) === false)
+      // Claude Code trusts a folder by its path: the moved one is new to it (Sidetrack #2). The old place's answer goes
+      // along (trust.ts); one it never had is the person's to give.
+      if (state.kind === 'moved' && claudeTrusts(root, ctx.env, ctx.home) === false) {
+        const from = trustToCarry(root, ctx.env, ctx.home, [state.from]);
         done.push(
-          'Claude Code has not trusted this folder yet: its first start here stops on the trust window — start vdx ai here once and answer it; a detached start (the intercom session) is refused until then',
+          from && carryTrustHere(from, root, ctx.env, ctx.home)
+            ? `Claude Code trusts this folder, as it did ${from}`
+            : 'Claude Code has not trusted this folder yet: its first start here stops on the trust window — start vdx ai here once and answer it; a detached start (the intercom session) is refused until then',
         );
+      }
       return done;
     }
   }
+}
+
+/** Where the project was while Claude Code trusted it here, when it does not trust its new place; null — nothing to carry. */
+export function trustedOldPlace(root: string, ctx: MemoryCtx): string | null {
+  const state = memoryApplies(root, ctx) ? memoryState(root, ctx) : null;
+  return trustToCarry(root, ctx.env, ctx.home, state?.kind === 'moved' ? [state.from] : []);
 }
 
 export interface ProjectMemoryDeps {

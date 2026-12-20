@@ -383,26 +383,34 @@ describe('fixMemory', () => {
     expect(done.join('\n')).toMatch(/conversations .* → /);
   });
 
-  it('moved: Claude Code trusts the folder by its path — the line says when the new one is not trusted yet', () => {
+  it('moved: the trust of the old place goes along; one it never had is named, the window is the person’s', () => {
     const from = path.join(dir, 'old-place');
     const settings = path.join(root, '.claude', 'settings.json');
+    const file = path.join(dir, 'claude', '.claude.json');
     const trust = (dirs: string[]) =>
       write(
-        path.join(dir, 'claude', '.claude.json'),
+        file,
         JSON.stringify({ projects: Object.fromEntries(dirs.map((d) => [d, { hasTrustDialogAccepted: true }])) }),
       );
-    const moveLine =
+    const fix = () => {
+      write(settings, JSON.stringify({ autoMemoryDirectory: `${from}/.claude/memory/` }));
+      return fixMemory(root, memoryState(root, ctx), ctx, { personal: true, underGit: false, today: TODAY });
+    };
+    const projects = () =>
+      (JSON.parse(fs.readFileSync(file, 'utf8')) as { projects: Record<string, object> })['projects'];
+    const untrusted =
       /^Claude Code has not trusted this folder yet: .*a detached start \(the intercom session\) is refused/;
+    trust([]);
+    expect(fix()).toContainEqual(expect.stringMatching(untrusted));
+    expect(projects()).toEqual({});
     trust([from]);
-    write(settings, JSON.stringify({ autoMemoryDirectory: `${from}/.claude/memory/` }));
-    expect(
-      fixMemory(root, memoryState(root, ctx), ctx, { personal: true, underGit: false, today: TODAY }),
-    ).toContainEqual(expect.stringMatching(moveLine));
-    trust([from, root]);
-    write(settings, JSON.stringify({ autoMemoryDirectory: `${from}/.claude/memory/` }));
-    expect(
-      fixMemory(root, memoryState(root, ctx), ctx, { personal: true, underGit: false, today: TODAY }),
-    ).not.toContainEqual(expect.stringMatching(moveLine));
+    const carried = `Claude Code trusts this folder, as it did ${from}`;
+    const done = fix();
+    expect(done).toContain(carried);
+    expect(done).not.toContainEqual(expect.stringMatching(untrusted));
+    expect(projects()[fs.realpathSync(root)]).toEqual({ hasTrustDialogAccepted: true });
+    // Trusted already: nothing to say.
+    expect(fix().filter((l) => l.startsWith('Claude Code'))).toEqual([]);
   });
 
   it('moved, and the new path already has conversations: those stay, the rest is brought, nothing lost', () => {

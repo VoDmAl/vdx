@@ -3,38 +3,31 @@ import * as path from 'node:path';
 import { type Environment, shellQuote } from './ai.ts';
 import { remoteParts } from './author.ts';
 import {
-  dropSet,
+  finishOwn,
   hasShelveSets,
-  keepOwn,
-  keepSecondCheckout,
-  keepSecondClone,
+  missingRefs,
+  named,
   otherSets,
   type Own,
   OWN_SUFFIX,
   ownOf,
-  restoreOwn,
-  stashAside,
+  SECOND_CLONE_REFS,
   unknownGitEntries,
 } from './own.ts';
+import { carryOut, loadProfile, type Planned, profileMachines, projectRootOf, worktreeMain } from './move.ts';
+import { carried, settleDepsOf } from './move-run.ts';
+import type { ShelfSteps } from './move-state.ts';
 import {
-  carried,
-  carryOut,
   EXIT_FAILED,
   EXIT_MOVED,
   EXIT_USAGE,
   expandHome,
-  loadProfile,
+  isPart,
   type MoveDeps,
-  type Planned,
-  profileMachines,
-  projectRootOf,
   realish,
-  settleDepsOf,
-  type ShelfSteps,
   tilde,
   within,
-  worktreeMain,
-} from './move.ts';
+} from './move-steps.ts';
 import { settle, type Spot } from './settle.ts';
 
 /**
@@ -138,7 +131,7 @@ function scanShelf(shelf: string, keyOf: (url: string) => Remote | null): ShelfS
       return;
     }
     for (const e of entries) {
-      if (e.name === '.git' || e.name.startsWith('.st') || e.name.endsWith(OWN_SUFFIX)) continue;
+      if (e.name === '.git' || e.name.startsWith('.st') || e.name.endsWith(OWN_SUFFIX) || isPart(e.name)) continue;
       const p = path.join(dir, e.name);
       if (e.isSymbolicLink()) {
         try {
@@ -189,110 +182,6 @@ function workOf(own: Own): string[] {
   if (own.uncommitted) out.push(`${own.uncommitted} uncommitted`);
   if (own.stashes) out.push(`${own.stashes} stash(es)`);
   return out;
-}
-
-/** A step's lines, under the project in the output; whether it went through. */
-function said(result: { ok: boolean; lines: string[] }, deps: MoveDeps): boolean {
-  for (const l of result.lines) deps.log(`  ${l}`);
-  return result.ok;
-}
-
-function named(list: string[], max = 4): string {
-  return list.length <= max ? list.join(', ') : `${list.slice(0, max).join(', ')} and ${list.length - max} more`;
-}
-
-/**
- * Before the pause: a second clone's ignored files, and what lies at the top of its `.git` that git does not know,
- * beside it; the undo removes them if the take does not happen.
- */
-function keepBeside(clone: string, own: Own, extras: string[], deps: MoveDeps): (() => void) | null {
-  const kept = keepSecondClone(clone, own, extras, deps.today, deps);
-  if ('error' in kept) {
-    deps.log(`✗ ${path.basename(clone)}: its files did not go beside it — ${kept.error}`);
-    return null;
-  }
-  deps.log(
-    `✓ ${path.basename(clone)}: ${named([...own.carried, ...extras.map((e) => `.git/${e}`)])} → ${tilde(kept.set, deps.home)}/`,
-  );
-  return () => dropSet(kept.set);
-}
-
-/** A ref of the second clone the project lacks: its sha, its name (`refs/remotes/origin/legacy`). */
-interface Ref {
-  sha: string;
-  ref: string;
-}
-
-const SECOND_CLONE_REFS = 'refs/vdx-second-clone';
-
-/**
- * The second clone's refs the project lacks, in every namespace (claude-memory-in-project DL #30, #32): a ref to a
- * commit no ref of the project reaches; a tag, or a ref to anything but a commit, the project does not have as it is.
- * Not `refs/stash` (a clone with stash entries is its own, never replaced) nor a remote's `HEAD`
- * (`refs/remotes/<remote>/HEAD`); a `HEAD` in any other namespace goes, as `refs/shelf/was/<date>/HEAD` (infra-hq
- * `take-skips-any-head-ref`, Sidetrack #17). null — git could not tell.
- * `finamtrade-modules` lost 14 server branches, a tag and its master with the clone, `ktalk-summary` its
- * `refs/shelf/was/*`.
- */
-function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | null {
-  const p = shellQuote(project);
-  const exact = `[ "$(git -C ${p} --no-optional-locks rev-parse -q --verify "$ref" 2>/dev/null)" = "$sha" ] || echo "missing $sha $ref"`;
-  const ran = deps.sh(
-    [
-      `cd ${shellQuote(clone)} || exit 1`,
-      `refs=$(git --no-optional-locks for-each-ref --format='%(objectname) %(objecttype) %(refname)') || exit 1`,
-      'printf "%s\\n" "$refs" | while read -r sha type ref; do',
-      '  [ -n "$ref" ] || continue',
-      '  case "$ref" in',
-      '    (refs/remotes/*/HEAD|refs/stash) ;;',
-      `    (refs/tags/*) ${exact};;`,
-      `    (*) if [ "$type" != commit ]; then ${exact}`,
-      `        elif git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :`,
-      '        else echo "missing $sha $ref"; fi;;',
-      '  esac',
-      'done',
-      'echo done',
-    ].join('\n'),
-  );
-  const lines = (ran?.stdout ?? '').split('\n');
-  if (!ran || ran.status !== 0 || !lines.includes('done')) return null;
-  return lines.flatMap((l) => {
-    const m = /^missing ([0-9a-f]{40,64}) (refs\/\S+)$/.exec(l);
-    return m ? [{ sha: m[1]!, ref: m[2]! }] : [];
-  });
-}
-
-/**
- * Before the pause: the refs one clone has and another lacks go into the other under `refs/vdx-second-clone/<date>/`
- * (and `<name>/` below it, when given), each read back. Returns the undo (the refs go), or null after the reason is
- * said.
- */
-function keepRefs(clone: string, project: string, missing: Ref[], deps: MoveDeps, name?: string): (() => void) | null {
-  const base = `${SECOND_CLONE_REFS}/${deps.today}${name ? `/${name}` : ''}`;
-  const into = (r: Ref) => `${base}/${r.ref.slice('refs/'.length)}`;
-  const git = (args: string[]) => deps.sh(`git -C ${shellQuote(project)} ${args.map(shellQuote).join(' ')} 2>&1`);
-  const undo = () => {
-    for (const r of missing) git(['update-ref', '-d', into(r)]);
-  };
-  const fetched = git([
-    'fetch',
-    '-q',
-    '--no-tags',
-    '--no-write-fetch-head',
-    clone,
-    ...missing.map((r) => `+${r.ref}:${into(r)}`),
-  ]);
-  const wrong = missing.filter((r) => git(['rev-parse', '-q', '--verify', into(r)])?.stdout.trim() !== r.sha);
-  if (!fetched || fetched.status !== 0 || wrong.length) {
-    undo();
-    const why = fetched && fetched.status !== 0 ? fetched.stdout.trim().split('\n').pop() : '';
-    deps.log(
-      `✗ ${path.basename(clone)}: its refs did not go into ${path.basename(project)}${why ? ` — ${why}` : ''}; nothing moves`,
-    );
-    return null;
-  }
-  deps.log(`✓ ${path.basename(clone)}: ${missing.length} ref(s) → ${path.basename(project)} under ${base}/`);
-  return undo;
 }
 
 /** The link `vdx take` leaves on the shelf for a project going to `to`, or null with the reason in `notes`. */
@@ -360,20 +249,7 @@ function takeLink(
     );
     if (own.carried.length || extras.length) planned.prepareWrites = [`${clone}${OWN_SUFFIX}`];
     if (missing.length || own.carried.length || extras.length)
-      planned.prepare = () => {
-        const undoRefs = missing.length ? keepRefs(clone, root, missing, deps) : () => {};
-        if (!undoRefs) return null;
-        if (!own.carried.length && !extras.length) return undoRefs;
-        const undoFiles = keepBeside(clone, own, extras, deps);
-        if (!undoFiles) {
-          undoRefs();
-          return null;
-        }
-        return () => {
-          undoFiles();
-          undoRefs();
-        };
-      };
+      planned.prepare = { kind: 'second clone', clone, project: root, refs: missing, own, extras };
     return { ...base, link: { path: clone, target: target(clone) }, dropClone: true };
   }
   const place = placeFor(shelf, remote);
@@ -479,7 +355,7 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
       notes.push(
         `its own, kept beside it by vdx shelve in ${path.basename(place)}${OWN_SUFFIX}/, comes back ${planned.stay ? 'into it' : 'after the move'}, once Syncthing has settled`,
       );
-      planned.finish = () => said(restoreOwn(to, place, deps), deps);
+      planned.finish = { kind: 'restore', place };
       planned.finishWrites = [`${place}${OWN_SUFFIX}`];
       planned.finishLater = `its own stays beside it in ${tilde(place, home)}${OWN_SUFFIX}/ for now — once Syncthing has settled: vdx take ${shellQuote(tilde(to, home))}`;
     }
@@ -502,7 +378,17 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
     return EXIT_USAGE;
   }
   if (!moves.length) return 0;
-  return carryOut({ verb: 'take', moves, environment, dryRun: input.dryRun, into: `${tilde(folder, home)}/` }, deps);
+  return carryOut(
+    {
+      verb: 'take',
+      command: input.group === undefined ? {} : { group: input.group },
+      moves,
+      environment,
+      dryRun: input.dryRun,
+      into: `${tilde(folder, home)}/`,
+    },
+    deps,
+  );
 }
 
 export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: MoveDeps): number {
@@ -517,7 +403,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   const moves: Planned[] = [];
   // Clones on the shelf with their own inside — a shelve that stopped half-way, work done on the shelf: their own
   // goes beside them, as after a move; nothing moves (shelve-own-nested-entries, DL #29).
-  const inPlace: { root: string; line: string }[] = [];
+  const inPlace: { root: string; own: Own; line: string }[] = [];
   const refusals: string[] = [];
   for (const src of input.sources) {
     const found = projectRootOf(src, deps);
@@ -527,11 +413,13 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     }
     const { root } = found;
     if (within(root, shelf)) {
-      const mine = mineOf(ownOf(root, deps));
+      const own = ownOf(root, deps);
+      const mine = mineOf(own);
       if (!mine.length) log(`${tilde(root, home)} is on the shelf already, nothing of its own — nothing to do`);
       else if (!inPlace.some((p) => p.root === root))
         inPlace.push({
           root,
+          own,
           line: `${tilde(root, home)} is on the shelf already — ⚠ its own: ${mine.join(', ')} — beside it in ${path.basename(root)}${OWN_SUFFIX}/${deps.today} shelve/; the clone goes onto the server branch; nothing moves`,
         });
       continue;
@@ -613,7 +501,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       // What it holds of its own as read here, where Syncthing's index tells what it ignores (Sidetrack #11).
       ...(mine.length
         ? {
-            finish: () => said(keepOwn(to, deps.today, deps, own), deps),
+            finish: { kind: 'keep' as const, own },
             finishWrites: [`${to}${OWN_SUFFIX}`],
             finishLater: `its own stays inside the clone for now — once Syncthing has settled: vdx shelve ${shellQuote(tilde(to, home))}`,
           }
@@ -628,7 +516,10 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   }
   for (const p of inPlace) log(p.line);
   let code = moves.length
-    ? carryOut({ verb: 'shelve', moves, environment, dryRun: input.dryRun, into: `${tilde(shelf, home)}/` }, deps)
+    ? carryOut(
+        { verb: 'shelve', command: {}, moves, environment, dryRun: input.dryRun, into: `${tilde(shelf, home)}/` },
+        deps,
+      )
     : EXIT_MOVED;
   if (!inPlace.length) return code;
   if (input.dryRun) {
@@ -651,7 +542,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
       code = EXIT_FAILED;
       continue;
     }
-    if (!said(keepOwn(p.root, deps.today, deps), deps)) code = EXIT_FAILED;
+    if (!finishOwn({ kind: 'keep', own: p.own }, p.root, deps.today, true, deps)) code = EXIT_FAILED;
     wrote.push({ path: p.root, machines }, { path: `${p.root}${OWN_SUFFIX}`, machines });
   }
   // What keepOwn wrote here, on the other machines before the command ends (Sidetrack #18).
@@ -721,52 +612,13 @@ function secondCheckout(root: string, clone: string, deps: MoveDeps): Planned | 
       kept.length ? `⚠ what the clone lacks goes first — ${kept.join('; ')}` : 'the clone has all of it'
     }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
   ];
-  const prepare = (): (() => void) | null => {
-    const label = path.basename(root);
-    const aside = stashAside(root, own, deps.today, deps);
-    if (!aside) {
-      deps.log(`✗ ${label}: git stash could not take its uncommitted work; nothing moves`);
-      return null;
-    }
-    const now = missingRefs(root, clone, deps);
-    if (!now) {
-      aside.undo();
-      deps.log(`✗ ${label}: git cannot tell which of its refs the clone has; nothing moves`);
-      return null;
-    }
-    const undoRefs = now.length ? keepRefs(root, clone, now, deps, name) : () => {};
-    if (!undoRefs) {
-      aside.undo();
-      return null;
-    }
-    if (!now.length && !own.carried.length && !extras.length)
-      return () => {
-        undoRefs();
-        aside.undo();
-      };
-    const set = keepSecondCheckout(root, clone, { own, extras, aside, refs, name }, deps.today, deps);
-    if ('error' in set) {
-      undoRefs();
-      aside.undo();
-      deps.log(`✗ ${label}: its files did not go beside the clone — ${set.error}; nothing moves`);
-      return null;
-    }
-    deps.log(
-      `✓ ${label}: state.json${own.carried.length || extras.length ? ' and its files' : ''} → ${tilde(set.set, home)}/`,
-    );
-    return () => {
-      dropSet(set.set);
-      undoRefs();
-      aside.undo();
-    };
-  };
   return {
     name: path.basename(root),
     from: root,
     to: clone,
     drop: true,
     notes,
-    prepare,
+    prepare: { kind: 'second checkout', checkout: root, clone, own, extras, name },
     // The checkout goes: what it left in the clone and beside it is all there is of it (Sidetrack #18).
     ...(kept.length ? { prepareWrites: [clone, `${clone}${OWN_SUFFIX}`] } : {}),
     fixMemory: false,

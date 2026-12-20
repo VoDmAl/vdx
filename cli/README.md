@@ -54,11 +54,12 @@ vdx doctor [project-path] [--format=ansi|markdown|json]   # default: cwd
 vdx doctor --staged                 # pre-commit guard: Claude Code memory goes into a commit only where nobody but
                                     # you reads every place it reaches (origin, mirrors; GitHub asked with gh's token)
 vdx doctor --check [project-path]   # one line per hook declared but not running here, and one when the memory is
-                                    # not inside — the plugin's SessionStart hook tells the agent
+                                    # not inside, one when an interrupted move keeps folders paused here (vdx take
+                                    # --resume) — the plugin's SessionStart hook tells the agent
 vdx doctor --fix [project-path]     # write the profile's personal hooks (git.hooks) into ~/.gitconfig, and put
                                     # the project's Claude Code memory inside it: .claude/memory/ (after a
-                                    # folder move, its path and conversations follow; notes a session that
-                                    # started before the move wrote at the old place come in)
+                                    # folder move, its path, conversations and Claude Code's trust follow; notes a
+                                    # session that started before the move wrote at the old place come in)
 
 # Start your agent in a project per your profile (~/.vdx-environment.yaml or $VDX_ENVIRONMENT)
 vdx ai[@host] [project-path] [--new | --conversation <id>] [--focused [<topic>] | --intercom | --hq] [--restart] [--detach] [-y | --yes | --no-input] [--dry-run | --list]   # default: cwd; @host: over ssh, in tmux there; --intercom: the project's intercom session; --yes: vdx answers every question, --no-input: none is put (agents)
@@ -74,7 +75,10 @@ vdx ai --state [project-path] [--conversation <id>]   # the tmux option @vdx_sta
 # Move projects into a folder on every machine of the profile (session.machines), with what Claude Code keeps by
 # the folder's path: memory path, conversations, trust; idle sessions are closed and started again there.
 # Within, into, out of or beside Syncthing: its folders pause while it moves; copies Syncthing would merge — one goes
+# After the questions it goes on by itself: a closed terminal, Ctrl-C, /clear do not stop it. An mv that fails on
+# one machine puts the project back on all; a reboot or a kill — vdx doctor names the move, --resume goes on with it
 vdx move <project-path>... <folder> [--dry-run]
+vdx take --resume [--dry-run]       # the interrupted move, take or shelve of this machine
 
 # The same onto the desk (move.desk) and back onto the shelf (move.shelf): take leaves a relative link on the shelf
 # at the project's place; shelve puts it there and keeps its own work (commits, stashes, changes, ignored files)
@@ -235,7 +239,12 @@ npm run typecheck
 - `src/publish.ts`    — `planPublish` (pre-flight) + `executePublish` (bump → npm → git)
 - `src/ai.ts`         — `vdx ai`: profile loader, launch plan, tmux session handling
 - `src/cmux.ts`       — the focused topic as the cmux workspace description while `vdx ai` holds the attach (`bin/vdx-cmux-topic.cjs` watches it)
-- `src/move.ts`       — `vdx move`: checks on every machine (Syncthing folders and peers, copies, containers, processes), Syncthing paused for the mv on each, memory path, conversations and trust follow
+- `src/move.ts`       — `vdx move`: checks on every machine (Syncthing folders and peers, copies, containers, processes), what an mv would stop at, the questions — then the plan goes to `move-run.ts`
+- `src/move-run.ts`   — carries the plan of `move.ts` out, in a process of its own: pause, mv on each machine, back on all when one fails, resume, the steps after it; saved at every step
+- `src/move-steps.ts` — the `sh` scripts of those steps, the same here and over ssh; each can run again
+- `src/move-state.ts` — the move under way on disk (`~/.local/state/vdx/moves/`), its note on the other machines
+- `src/move-resume.ts` — `--resume`, and what `vdx doctor` says of a move that has not ended
+- `src/trust.ts`      — Claude Code's trust in a folder that moved, on every machine
 - `src/shelf.ts`      — `vdx take` / `vdx shelve`: the desk and the shelf, the clone of a remote, the link's place; the steps on the shelf run on every machine within the pause
 - `src/own.ts`        — a project's own work beside its clone on the shelf (`<place>.own/`), and back
 - `src/settle.ts`     — whether Syncthing on the machines that write a path has settled on it (scanned, indexes exchanged, nothing needed) — the condition for a step one machine makes there

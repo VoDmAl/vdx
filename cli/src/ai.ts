@@ -57,6 +57,7 @@ import {
   memoryState,
   personalHosts,
   type PersonalHost,
+  trustedOldPlace,
 } from './memory.ts';
 import { at, errorMessage, isStringList, str } from './narrow.ts';
 import { projectHq, sameDir, type ProjectHq } from './hq.ts';
@@ -6453,7 +6454,10 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   // its trust window, unseen (intercom-session-mode Sidetrack #4). The answer is the person's.
   if (opts.detach && isClaude(plan.command) && claudeTrusts(projectRoot, deps.env, deps.home) === false) {
     log(`✗ Claude Code has not trusted ${projectRoot} yet: a detached agent would wait on its trust window, unseen`);
-    log(`  start it once at a terminal and answer the window: ${vdxAiHere} ${shellQuote(projectRoot)}`);
+    const was = trustedOldPlace(projectRoot, { env: deps.env, home: deps.home });
+    if (was)
+      log(`  it trusted ${was}, where the project was — carry that over: vdx doctor --fix ${shellQuote(projectRoot)}`);
+    else log(`  start it once at a terminal and answer the window: ${vdxAiHere} ${shellQuote(projectRoot)}`);
     return EXIT_LAUNCH_FAILED;
   }
 

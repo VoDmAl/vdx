@@ -134,7 +134,13 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv, home: string): string {
  * checkout only up to the checkout's top. A start in a folder it does not trust stops on the
  * trust window until somebody answers. Null: the config cannot be read, nobody knows.
  */
-export function claudeTrusts(folder: string, env: NodeJS.ProcessEnv, home: string): boolean | null {
+export function claudeTrusts(
+  folder: string,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  /** The folder was a checkout's top: told for one that moved away, whose `.git` is not there to see. */
+  checkout = false,
+): boolean | null {
   const dir = env['CLAUDE_CONFIG_DIR']?.trim();
   let projects: Record<string, unknown> | undefined;
   try {
@@ -149,7 +155,7 @@ export function claudeTrusts(folder: string, env: NodeJS.ProcessEnv, home: strin
   } catch {
     // A folder that is not there is trusted by nothing but its own record.
   }
-  let top: string | null = null;
+  let top: string | null = checkout ? d : null;
   for (let p = d; top === null; p = path.dirname(p)) {
     if (fs.existsSync(path.join(p, '.git'))) top = p;
     if (path.dirname(p) === p) break;

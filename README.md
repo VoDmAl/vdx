@@ -103,6 +103,7 @@ vdx ai
 vdx move ~/work/app ~/work/clients/
 vdx take ~/work/app --in clients   # onto the desk (move.desk); a link stays on the shelf (move.shelf)
 vdx shelve ~/desk/clients/app      # back onto the shelf, where its link is; its own work kept beside it
+vdx take --resume                  # goes on with a move that a reboot or a kill interrupted (vdx doctor names it)
 
 # 8. What a command does, before running it; an unknown option is refused (exit 2)
 vdx init --help

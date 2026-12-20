@@ -30,8 +30,9 @@ vdx запускает. Такого `node` нет — ошибка называ
 | `vdx publish` | `publish.ts` |
 | `vdx push` | `gate.ts` |
 | `vdx ai[@host]` | `ai.ts` |
-| `vdx move` | `move.ts` |
+| `vdx move` | `move.ts` (план) → `move-run.ts` (ход, в своём процессе) |
 | `vdx take`, `vdx shelve` | `shelf.ts` → `carryOut` в `move.ts`; своё рядом с клоном — `own.ts` |
+| `vdx take --resume` (и `move`, `shelve`) | `move-resume.ts` → `move-run.ts` |
 
 Свой раннер vdx не держит: глаголы исполняет mise (D3).
 
@@ -122,16 +123,32 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   Claude Code (`LIVE_SESSIONS_SCRIPT`), id устройства Syncthing, есть ли папка и занято ли
   новое место, `syncthing-caught-up --json` по обоим путям (папка, вердикт, пиры), сетевой
   диск, другой том, git копии, контейнеры, процессы в папке. Из ответов — копии
-  (`copiesOf`), какая уходит и что на паузе (`planProject`, `planChosen`), потом вопросы,
-  закрытие простаивающих сессий, пауза папок Syncthing, `mv` на каждой машине копии, снятие
-  паузы, разговоры (`moveConversations`), доверие (`.claude.json`), путь памяти
-  (`fixProjectMemory`), `move.after` профиля, сессии — снова, в том же разговоре
-  (`runAi`, `runAiRemote`). Этот ход — `carryOut`; `runMove` только разбирает аргументы.
+  (`copiesOf`), какая уходит и что на паузе (`planProject`, `planChosen`), на чём встал бы `mv`
+  (`stuckRefusals`: ACL, флаги, папка без права записи), потом вопросы. Дальше — не код, а данные:
+  `carryOut` пишет план в `MoveState` и отдаёт его `start`; `runMove` только разбирает аргументы.
   Сход Syncthing (`settle.ts`) — до вопросов и после подготовки по старому месту, после паузы
   по новому — до шагов этой машины там (DL #31). Что эта машина записала одна, — тоже: рядом со
   старым местом (`prepareWrites`) — со сходом до паузы, после своих шагов (новое место,
   `finishWrites`) — `carried` до конца команды и до перезапуска сессий (DL #35). Папка второго checkout (`drop`) не переезжает:
   `rm -rf` на каждой машине в паузе, после проверки, что везде это репо.
+- `move-run.ts` — ход по плану (`Carry`, стадии `prepare` → `move` → `after`; кристалл
+  `move-finishes-or-rolls-back` DL #2): закрытие простаивающих сессий, пауза папок Syncthing, `mv` на каждой
+  машине копии, снятие паузы, разговоры (`moveConversations`), доверие (`trust.ts`), путь памяти
+  (`fixProjectMemory`), `move.after` профиля, сессии — снова, в том же разговоре (`runAi`,
+  `runAiRemote`). Не прошёл `mv` — проект назад на всех машинах, где он начинался, до снятия
+  паузы; назад не вышло — папки той машины остаются на паузе, состояние — на диске. Идёт в своём
+  процессе (`vdx carry-move <id>`, `detachMove` в `index.ts`): vdx синхронный, обработчик сигнала в
+  нём не сработал бы, поэтому сигнал до хода не доходит, а команда только показывает его лог (`follow`).
+- `move-steps.ts` — `sh`-скрипты шагов, одни здесь и по ssh. Каждый пишет на своей машине, до чего
+  дошёл (`<id>.steps`), и запущенный снова продолжает. На другой том — своя копия под именем
+  `.<имя>.vdx-moving`, переименование, удаление; написанное в старом месте после копии не
+  удаляется (`late`).
+- `move-state.ts` — перенос на диске: состояние у машины, что его ведёт, записка — у остальных,
+  `~/.local/state/vdx/moves/`; идёт ли процесс — по pid и времени старта.
+- `move-resume.ts` — `--resume`: доводит или возвращает начатое, неначатые проекты — той же
+  командой заново, со всеми проверками; `unfinishedMoves` — строка `⏸` у `vdx doctor`.
+- `trust.ts` — доверие Claude Code (`.claude.json`, файл у каждой машины свой): ответ человека о
+  старом месте — под новым, `node`-скриптом на каждой машине; `vdx doctor --fix` — то же на этой.
 - `settle.ts` — сошёлся ли Syncthing машин, что пишут путь: каждая сканирует его
   (`/rest/db/scan`), потом дважды подряд каждая знает индекс другой до её `sequence` и ничего под
   путём не ждёт (`/rest/db/need`). API — `syncthing cli config gui dump-json`, ключ в curl через
@@ -157,7 +174,8 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   ветку сервера; `restoreOwn` после `take`
   возвращает и удаляет набор, когда вернулось всё; `keepSecondClone` — игнорируемое второго
   клона и верх его `.git`, кроме имён git (`unknownGitEntries`), перед тем, как его место займёт
-  ссылка; `stashAside` и `keepSecondCheckout` — второй checkout: незакоммиченное и stash — в
+  ссылка; оборванный `keepOwn` откатывается, пока набор не цел, и доводится после (`Kept`, `clearOwn`;
+  `move-finishes-or-rolls-back` DL #6); `stashAside` и `keepSecondCheckout` — второй checkout: незакоммиченное и stash — в
   ссылки, остальное — в `<клон>.own/<дата> second checkout <имя>/`.
 - `mcp-server.ts` — MCP по stdio: `list_capabilities`, `vdx_audit`, глаголы,
   `vdx_record_success_path` (`specs/mcp-api.md`).

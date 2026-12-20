@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { loadRubric, type Rubric } from './rubric.ts';
 import { loadManifest, loadManifestAt, loadOverrides } from './manifest.ts';
 import { autoDetectStack, type Ctx } from './facts.ts';
@@ -21,6 +21,7 @@ import {
 } from './report.ts';
 import {
   checkClaudeMemory,
+  fixClaudeTrust,
   fixDoctorMemory,
   runDoctorStaged,
   runDoctor,
@@ -63,7 +64,10 @@ import {
   sleepSync,
 } from './ai.ts';
 import { isConversationId } from './conversations.ts';
-import { defaultMoveDeps, type MoveDeps, runMove } from './move.ts';
+import { defaultMoveDeps, runMove } from './move.ts';
+import { runResume } from './move-resume.ts';
+import { carryApart } from './move-run.ts';
+import type { MoveDeps } from './move-steps.ts';
 import { deskLinkNotes, runShelve, runTake } from './shelf.ts';
 
 const DEFAULT_RUBRIC = resolveDefaultRubric();
@@ -77,6 +81,7 @@ const USAGE = `Usage:
   vdx doctor  [project_path] [--check | --fix] [--format=ansi|markdown|json] [--json]          (default: cwd)
   vdx ai[@host] [project_path] [--new | --conversation <id>] [--focused [<topic>] | --intercom | --hq] [--restart] [--detach] [--dry-run]   (default: cwd; @host: over ssh, in tmux there)
   vdx move    <project_path>... <folder> [--dry-run]       (on every machine of the profile, with its Claude Code memory and conversations)
+  vdx take    --resume [--dry-run]                          (goes on with a move, take or shelve that was interrupted)
   vdx take    <project_path>... [--in <group>] [--dry-run]  (onto the desk, move.desk; a link stays on the shelf, move.shelf)
   vdx shelve  <project_path>... [--dry-run]                 (back onto the shelf, where its link is)
   vdx <command> --help                   what the command does; an unknown option is refused (exit 2)
@@ -493,11 +498,14 @@ the personal hooks of your profile (git.hooks) run on this machine; with origin 
 GitHub, the token vdx asks GitHub with ($GH_TOKEN, $GITHUB_TOKEN or gh) and
 whether it works — without one GitHub answers 60 requests an hour; and where
 Claude Code keeps the project's memory: inside it, .claude/memory/, a moved folder
-takes it along. Reads only, unless --fix. Exit 2 when something is missing.
+takes it along. A project that moved and whose old place Claude Code trusted here, not the
+new one, is named, and so is a vdx move, take or shelve that was interrupted and keeps
+Syncthing folders of this machine paused (0.85). Reads only, unless --fix. Exit 2 when something is missing.
 
   --check  for the agent's own session (the vdx plugin's SessionStart hook): one
-           line per hook that is declared but does not run here, and one when the
-           memory is not inside; nothing when in order
+           line per hook that is declared but does not run here, one when the
+           memory is not inside, and one for an interrupted move whose folders are
+           paused here; nothing when in order
   --fix    write the profile's personal hooks into ~/.gitconfig where they are
            missing or differ (repository hooks are switched on by the project's
            install step, which the report names); and put the memory inside:
@@ -507,8 +515,9 @@ takes it along. Reads only, unless --fix. Exit 2 when something is missing.
            its commits go — see --staged), else into .claude/settings.local.json,
            with the memory kept out of git (.git/info/exclude) unless you say
            yes. After a folder is moved: the path follows it, and the project's
-           conversations move to the new path; a folder Claude Code has not
-           trusted yet is named. Notes a session that started before the move
+           conversations move to the new path; Claude Code's trust in the old
+           place goes to the new one (0.85), a folder it has never trusted is
+           named. Notes a session that started before the move
            wrote at the old place come in, with their MEMORY.md lines. A path
            the repo's settings.json gives to another clone of the same repo is
            the repo's choice and stays; one to another folder goes, for this
@@ -524,7 +533,7 @@ takes it along. Reads only, unless --fix. Exit 2 when something is missing.
     positionals: 1,
   },
   move: {
-    usage: 'vdx move <project_path>... <folder> [--dry-run]',
+    usage: 'vdx move <project_path>... <folder> [--dry-run] | vdx move --resume [--dry-run]',
     help: `Moves the projects into <folder> (made if missing; a project keeps its own name) on
 this machine and on every other machine of your profile (session.machines) that has
 them, and takes along what Claude Code keeps by the folder's path: the memory path
@@ -541,11 +550,15 @@ no Claude Code session of a project is in a turn or waiting for an answer. An id
 session is a question at a terminal — Enter closes it and starts it again in the
 new place, in the same conversation (an intercom session: the next letter starts it);
 without a terminal the move is refused. A process working in the folder is named;
-when the new place is on another volume (mv copies, then deletes), it refuses the
-move until it stops — a shell does not.
+when the new place is on another volume (the move copies, then deletes), it refuses the
+move until it stops — a shell does not. What the deletion would stop at is refused too,
+with the command that puts it right there (0.85): an ACL that denies you delete, a uchg
+or schg flag (macOS), a folder without write permission.
 
-The Syncthing folders of both paths are paused on every machine that has them while
-the mv runs on each, and resumed whatever happens, Ctrl-C too: else one machine
+After the questions the move goes on by itself (0.85), in a process apart from the
+command, which shows what it says: a closed terminal, Ctrl-C, /clear in the session that
+ran it end only the showing. The Syncthing folders of both paths are paused on every
+machine that has them while the mv runs on each, and resumed at its end: else one machine
 gets the other's deletion of the old path before its own mv. The mv runs on every
 machine of a synced folder, so what Syncthing does not carry (node_modules, builds,
 a container's database) moves with it and no old folder is left behind; a folder
@@ -554,15 +567,21 @@ would merge at the new place — the project kept apart on two machines, going i
 a synced folder — cannot all go: a terminal asks which one (commit and uncommitted
 files shown, Enter takes the one where you are), the others stay. Peers of the
 folders outside the profile are named with what they get; when Syncthing would
-delete the project there, a terminal asks first ([y/N]). A machine whose mv fails
-puts the others back. git keeps a worktree's links by absolute paths, both ways: a
-repository with worktrees, or a worktree, that moves is named in the plan, and after
-the mv each machine runs git worktree repair from the main repository's place. On
-every machine with zoxide whose copy moved, zoxide's paths under the old place go to
-the new one with their scores (0.64). Then, on this machine, the profile's move.after
-commands run
-with VDX_MOVE_FROM and VDX_MOVE_TO — for tools that keep the project's path in
-their own files.
+delete the project there, a terminal asks first ([y/N]). When the mv fails on a machine,
+the project goes back to its old place on every machine, that one too, before the folders
+are resumed; the projects moved before it stay moved, the ones after it are not begun. A
+copy onto another volume has a name of its own until it is whole, and a file
+written in the old place since is not deleted: that project goes back, the file with it.
+Where a project could not be put back, or a machine no longer answers, that machine's
+folders stay paused — named, with vdx take --resume. git keeps a worktree's links by
+absolute paths, both ways: a repository with worktrees, or a worktree, that moves is
+named in the plan, and after the mv each machine runs git worktree repair from the main
+repository's place. On every machine with zoxide whose copy moved, zoxide's paths under the old place go to
+the new one with their scores (0.64). Claude Code's trust in the old place goes to the new
+one on every machine that had it, each in its own .claude.json (0.85); a place never
+trusted stays so. Then, on this machine, the profile's move.after commands run with
+VDX_MOVE_FROM and VDX_MOVE_TO — for tools that keep the project's path in their own
+files.
 
 A step one machine makes in a folder other machines move too waits until Syncthing on
 the machines that move it has settled on the path (0.83): each scans it, each has the
@@ -578,23 +597,34 @@ clone a second checkout leaves its refs in), and once its own steps after the pa
 made — the new place and <place>.own/ — before the command ends and the sessions start
 again: a folder Syncthing does not watch on a machine shows that machine's writes to the
 others only at its next full rescan. Each machine's Syncthing is asked over its REST API,
-at the address and with the key its syncthing cli has. Not settled within 15 minutes:
-before the pause nothing moves; after it those steps are left and named, each with the
-command that does them later, and what was written and not yet carried is named. Several
-projects in one command wait once.
+at the address and with the key its syncthing cli has. Not settled within 15 minutes of
+those scans: before the pause nothing moves; after it those steps are left and named, each
+with the command that does them later, and what was written and not yet carried is named.
+Several projects in one command wait once.
 
+A reboot, a kill, a machine lost in between leave a move unfinished: its folders stay
+paused, and vdx doctor (its --check too, so the first line of an agent's session) names it
+on every machine whose folders it paused. vdx take --resume, on the machine it was started
+on, shows the move while it runs, and goes on with an interrupted one: the project under
+way is finished or put back, the folders resumed, the remaining steps done for what moved;
+the projects it had not begun go through the command anew, checks and questions too. Until
+then another move of these machines is refused. Its state and log are in
+~/.local/state/vdx/moves/.
+
+  --resume      go on with the interrupted move, take or shelve of this machine — the three
+                verbs take it alike; no project is named. With --dry-run: say what stands where
   --dry-run     print the plan — what moves where, the Syncthing case and pauses, peers, copies,
                 sessions, processes; move nothing
 
 Exit codes: 0 moved; 2 usage or profile error; 3 refused by a check, nothing moved;
-4 a step failed — what was moved is put back where it could be, and named; or Syncthing
-did not settle after the pause, and the steps left, or what is not yet carried, are named.
+4 a step failed — the project whose mv failed is back in its old place on every machine, or
+named as half-way with its folders paused; or Syncthing did not settle after the pause, and the steps left, or what is not yet carried, are named.
 `,
-    bools: ['dry-run'],
+    bools: ['dry-run', 'resume'],
     positionals: 64,
   },
   take: {
-    usage: 'vdx take <project_path>... [--in <group>] [--dry-run]',
+    usage: 'vdx take <project_path>... [--in <group>] [--dry-run] | vdx take --resume [--dry-run]',
     help: `Takes the projects onto the desk — move.desk in your profile, where projects at work
 live by name and in your groups — and leaves a link on the shelf (move.shelf, every clone
 by <host>/<path from the remote>), so the shelf knows every project of the desk that has
@@ -626,18 +656,20 @@ not come back is named and stays there. Not settled: the set stays, and vdx take
 project on the desk brings it back later.
 
   --in <group>  a group on the desk: GA, SPACE, limex-team/sparta; without it, the top
+  --resume      go on with the interrupted move, take or shelve of this machine (vdx move --help)
   --dry-run     print the plan — the move, the link, the second clone; change nothing
 
 Exit codes: 0 taken; 2 usage or profile error; 3 refused by a check, nothing moved;
-4 a step failed — what was moved is put back where it could be, and named; a link that
+4 a step failed — the project is back in its old place on every machine, or named as half-way
+with its folders paused (vdx move --help); a link that
 failed is named, and vdx take on the project's new place makes it.
 `,
-    bools: ['dry-run'],
+    bools: ['dry-run', 'resume'],
     values: ['in'],
     positionals: 64,
   },
   shelve: {
-    usage: 'vdx shelve <project_path>... [--dry-run]',
+    usage: 'vdx shelve <project_path>... [--dry-run] | vdx shelve --resume [--dry-run]',
     help: `Puts the projects back onto the shelf (move.shelf in your profile): in place of the
 link to it there, else at <shelf>/<host>/<path from the remote>. It is vdx move with every
 machine of the profile, its checks, the pause of the Syncthing folders, the memory path,
@@ -665,13 +697,14 @@ in its .git unknown to git go beside the clone into <place>.own/<date> second ch
 every machine that has it, while its Syncthing folder is paused — the shelf's is not.
 Nothing stays at the old place. vdx take of the clone names that set and leaves it.
 
+  --resume      go on with the interrupted move, take or shelve of this machine (vdx move --help)
   --dry-run     print the plan; change nothing
 
 Exit codes: 0 shelved; 2 usage or profile error, or a project that cannot go onto the
-shelf; 3 refused by a check, nothing moved; 4 a step failed — what was moved is put back
-where it could be, and named.
+shelf; 3 refused by a check, nothing moved; 4 a step failed — the project is back in its old
+place on every machine, or named as half-way with its folders paused (vdx move --help).
 `,
-    bools: ['dry-run'],
+    bools: ['dry-run', 'resume'],
     positionals: 64,
   },
   ai: {
@@ -1133,6 +1166,13 @@ function cmdDoctor(opts: ParsedArgs): void {
       process.exit(2);
     }
     const root = ctx.projectRoot ? resolveProjectRoot(ctx.projectRoot) : null;
+    // Before the memory: the path it still names is where the project was.
+    try {
+      for (const line of root ? fixClaudeTrust(root) : []) process.stderr.write(`✓ ${line}\n`);
+    } catch (e) {
+      process.stderr.write(`vdx doctor --fix: Claude trust — ${errorMessage(e)}\n`);
+      process.exit(2);
+    }
     const memory = root ? checkClaudeMemory({ projectRoot: root }) : null;
     if (root && memory?.remedy) {
       try {
@@ -1395,10 +1435,46 @@ function moveDeps(): MoveDeps {
     ask: askLine,
     sleep: sleepSync,
     restart,
+    detach: detachMove,
   });
 }
 
+/** Runs a move in a process of its own (`start` in move-run.ts): not typed by a person, so not in the usage. */
+const CARRY_MOVE = 'carry-move';
+
+/**
+ * `vdx carry-move <id>` in a session of its own and no child of this process: the shell in between ends at once, so
+ * neither a closed terminal nor the end of the session that ran vdx (which goes through a process's children) reaches
+ * it. From `/`: a process that stands in the project would be one working in it.
+ */
+function detachMove(id: string, log: string): boolean {
+  const own = [process.execPath, ...process.execArgv, process.argv[1]!, CARRY_MOVE, id];
+  // `detached` (setsid) is in Node's spawnSync as in spawn; its types leave it out.
+  const options: SpawnSyncOptions & { detached: true } = { cwd: '/', detached: true, stdio: 'ignore' };
+  return spawnSync('sh', ['-c', '"$@" >>"$0" 2>&1 </dev/null &', log, ...own], options).status === 0;
+}
+
+/** A signal does not stop it: half a move is worse than its end, and a listener is enough for Node to go on. */
+function cmdCarryMove(id: string | undefined): never {
+  for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {});
+  if (!id) process.exit(2);
+  process.exit(carryApart(id, { ...moveDeps(), interactive: false, ask: () => null }));
+}
+
+/** `--resume` names no project: the move it goes on with knows them. */
+function resumeIfAsked(verb: string, opts: ParsedArgs): void {
+  if (opts.flags.resume !== true) return;
+  if (opts.positionals.length || opts.flags['in'] !== undefined) {
+    process.stderr.write(
+      `vdx ${verb}: --resume goes on with the interrupted move, with the projects it has — name none\n`,
+    );
+    process.exit(2);
+  }
+  process.exit(runResume({ dryRun: opts.flags['dry-run'] === true }, moveDeps()));
+}
+
 function cmdTake(opts: ParsedArgs): void {
+  resumeIfAsked('take', opts);
   if (opts.positionals.length < 1) {
     process.stderr.write(`vdx take: name the project(s) to take onto the desk\nUsage: ${COMMANDS['take']!.usage}\n`);
     process.exit(2);
@@ -1408,6 +1484,7 @@ function cmdTake(opts: ParsedArgs): void {
 }
 
 function cmdShelve(opts: ParsedArgs): void {
+  resumeIfAsked('shelve', opts);
   if (opts.positionals.length < 1) {
     process.stderr.write(
       `vdx shelve: name the project(s) to put onto the shelf\nUsage: ${COMMANDS['shelve']!.usage}\n`,
@@ -1418,6 +1495,7 @@ function cmdShelve(opts: ParsedArgs): void {
 }
 
 function cmdMove(opts: ParsedArgs): void {
+  resumeIfAsked('move', opts);
   if (opts.positionals.length < 2) {
     process.stderr.write(
       `vdx move: name the project(s) and the folder to move them into\nUsage: ${COMMANDS['move']!.usage}\n`,
@@ -1450,6 +1528,7 @@ else if (parsed.cmd === 'ai' || parsed.cmd.startsWith('ai@')) cmdAi(checkArgs('a
 else if (parsed.cmd === 'move') cmdMove(checkArgs('move', parsed));
 else if (parsed.cmd === 'take') cmdTake(checkArgs('take', parsed));
 else if (parsed.cmd === 'shelve') cmdShelve(checkArgs('shelve', parsed));
+else if (parsed.cmd === CARRY_MOVE) cmdCarryMove(parsed.positionals[0]);
 else if ((LIFECYCLE_VERBS as readonly string[]).includes(parsed.cmd)) {
   checkArgs(parsed.cmd, parsed);
   cmdRun(parsed.cmd as LifecycleVerb);

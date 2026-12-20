@@ -38,7 +38,7 @@ export interface SettleDeps {
   run: (m: Box, script: string) => Ran;
   log: (line: string) => void;
   sleep: (ms: number) => void;
-  /** How long to wait; default 15 minutes. */
+  /** How long to wait once each machine has scanned its paths; default 15 minutes. */
   waitMs?: number;
   now?: () => number;
   /** Each machine's Syncthing (device id, folders), read once for all the settles of one command. */
@@ -129,6 +129,18 @@ function scanScript(scans: { i: number; folder: string; rel: string }[]): string
     '  done',
     '}',
     ...scans.map((s) => `scan ${s.i} ${shellQuote(s.folder)} ${shellQuote(s.rel)}`),
+    'exit 0',
+  ].join('\n');
+}
+
+/** The folders Syncthing is scanning now, one to a line. */
+function scanningScript(folders: string[]): string {
+  return [
+    ...API,
+    `for id in ${folders.map(shellQuote).join(' ')}; do`,
+    '  j=$(api -m 60 -G --data-urlencode "folder=$id" "$s://$a/rest/db/status" | tr -d \'\\n\')',
+    `  case "$j" in (*'"state": "scan'*) printf 'scanning %s\\n' "$id";; esac`,
+    'done',
     'exit 0',
   ].join('\n');
 }
@@ -311,11 +323,18 @@ export function settle(spots: Spot[], what: string, deps: SettleDeps): Settled {
   }
   const labels = members.map((m) => m.label).join(', ');
 
-  // Each machine scans its paths: what it wrote is in its index, and a rescan after a pause is over.
+  let waited = false;
+  // Each machine scans its paths: what it wrote is in its index, and a rescan after a pause is over. That rescan is of
+  // the whole folder and the paths wait behind it: ten minutes of a shelf of 1.2M files, said before it, not after.
   for (const m of members) {
     const scans = groups.flatMap((g, i) =>
       g.members.filter((x) => x.m === m).map((x) => ({ i, folder: g.folder, rel: x.rel })),
     );
+    const busy = deps.run(m, scanningScript([...new Set(scans.map((s) => s.folder))]));
+    if (busy?.stdout.includes('scanning ')) {
+      deps.log(`… Syncthing on ${m.label} is scanning the whole folder of ${what}; its turn comes after that, waiting`);
+      waited = true;
+    }
     const ran = deps.run(m, scanScript(scans));
     if (!ran || ran.status !== 0) return { ok: false, why: `${m.label} does not answer over ssh` };
     const failed = [...ran.stdout.matchAll(/^unscanned (\d+) (\S*)$/gm)];
@@ -326,9 +345,10 @@ export function settle(spots: Spot[], what: string, deps: SettleDeps): Settled {
       };
   }
 
+  // Counted from here: the scans may have stood behind one of the whole folder for longer than the limit itself.
+  const scanned = now();
   let streak = 0;
   let said = 0;
-  let waited = false;
   for (;;) {
     const states = new Map<Box, Map<string, FolderState>>();
     let why: string | null = null;
@@ -389,7 +409,7 @@ export function settle(spots: Spot[], what: string, deps: SettleDeps): Settled {
       }
     } else streak = 0;
     const elapsed = now() - start;
-    if (why && elapsed >= limit) return { ok: false, why: `${why} — after ${minutes(elapsed)}` };
+    if (why && now() - scanned >= limit) return { ok: false, why: `${why} — after ${minutes(elapsed)}` };
     if (why && (!waited || elapsed - said >= SAY_EVERY_MS)) {
       deps.log(`… Syncthing on ${labels}: ${what} — ${why}; waiting (${minutes(elapsed)})`);
       said = elapsed;

@@ -22,9 +22,11 @@ import {
   memoryReaders,
   personalHosts,
   memoryState,
+  trustedOldPlace,
   type MemoryCtx,
   type MemoryState,
 } from './memory.ts';
+import { unfinishedMoves } from './move-resume.ts';
 import { at, dict, errorMessage, str } from './narrow.ts';
 import {
   checkPersonalHooks,
@@ -32,6 +34,8 @@ import {
   fixPersonalHooks,
   type PersonalHookDeps,
 } from './personal-hooks.ts';
+import { defaultMoveDeps } from './move.ts';
+import { carryTrustHere } from './trust.ts';
 
 export type CheckStatus = 'ok' | 'warning' | 'missing';
 
@@ -540,6 +544,71 @@ export function checkClaudeMemory(
   };
 }
 
+/**
+ * A `vdx move`, `take` or `shelve` that has not ended, on any machine whose Syncthing folders it paused: interrupted,
+ * it leaves them paused, and nothing else says so (infra-hq `take-interrupted-paused-both`: twenty hours, 2026-12-08).
+ */
+export function checkMoves(
+  moves: () => ReturnType<typeof unfinishedMoves> = () => unfinishedMoves(defaultMoveDeps(quiet())),
+): CheckResult | null {
+  const found = moves();
+  if (!found.length) return null;
+  const left = found.filter((m) => m.running !== true);
+  return {
+    id: 'vdx-move',
+    label: 'projects moving',
+    status: left.length ? 'warning' : 'ok',
+    message: (left.length ? left : found).map((m) => m.message).join('; '),
+    ...(left[0]?.remedy ? { remedy: left[0].remedy } : {}),
+  };
+}
+
+/** This machine and ssh to the others, with nobody to ask and nothing to start. */
+function quiet(): Parameters<typeof defaultMoveDeps>[0] {
+  return {
+    env: process.env,
+    home: os.homedir(),
+    interactive: false,
+    log: () => {},
+    ask: () => null,
+    sleep: () => {},
+    restart: () => 1,
+  };
+}
+
+/**
+ * Claude Code's trust in a project that moved: this machine trusted the old place, and the new one has no record — its
+ * first start would stop on the trust window, a detached one is refused. The old place: the one the memory path still
+ * names, or the one `vdx move` noted here. A folder this machine never trusted is not named: the window is the
+ * person's to answer.
+ */
+export function checkClaudeTrust(
+  ctx: DoctorCtx,
+  environment: Environment = profile(),
+  mctx: MemoryCtx = memoryCtx(),
+): CheckResult | null {
+  if (ctx.projectRoot === null || !claudeIsTheAgent(environment)) return null;
+  const root = resolveProjectRoot(ctx.projectRoot) ?? ctx.projectRoot;
+  const from = trustedOldPlace(root, mctx);
+  if (!from) return null;
+  return {
+    id: 'claude-trust',
+    label: 'Claude trust',
+    status: 'warning',
+    message: `Claude Code trusts ${from}, where the project was, and not this folder`,
+    remedy: `vdx doctor --fix ${shellQuote(root)}`,
+  };
+}
+
+/** `vdx doctor --fix` for the trust: the old place's answer under the new one. Lines of what was done. */
+export function fixClaudeTrust(root: string, mctx: MemoryCtx = memoryCtx()): string[] {
+  const from = trustedOldPlace(root, mctx);
+  if (!from) return [];
+  if (!carryTrustHere(from, root, mctx.env, mctx.home))
+    throw new Error('the trust record did not stay in .claude.json — a running Claude Code wrote over it');
+  return [`Claude Code trusts this folder, as it did ${from}`];
+}
+
 const CHECKS: Array<(ctx: DoctorCtx) => CheckResult | null> = [
   checkVdxVersion,
   checkVdx,
@@ -555,6 +624,8 @@ const CHECKS: Array<(ctx: DoctorCtx) => CheckResult | null> = [
   checkGitAuthor,
   (ctx) => checkGithubToken(ctx),
   (ctx) => checkClaudeMemory(ctx),
+  (ctx) => checkClaudeTrust(ctx),
+  () => checkMoves(),
 ];
 
 /**
@@ -592,11 +663,13 @@ export function runDoctorCheck(
   deps: PersonalHookDeps = defaultPersonalHookDeps(),
   environment: Environment = profile(),
   mctx: MemoryCtx = memoryCtx(),
+  moves: () => CheckResult | null = checkMoves,
 ): string {
   const rows = [
     checkRepoHooks(ctx.projectRoot),
     checkPersonalHooks(ctx.projectRoot, deps),
     checkClaudeMemory(ctx, environment, mctx),
+    moves(),
   ].filter((c): c is CheckResult => c !== null && c.status !== 'ok');
   return rows
     .map(

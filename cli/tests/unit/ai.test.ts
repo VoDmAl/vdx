@@ -2627,6 +2627,23 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
         `start it once at a terminal and answer the window: vdx ai ${shellQuote(root)}`,
       );
       expect(findAgentPanes(tmux.panes(), listProcesses(), root, 'claude')).toEqual([]);
+
+      // The project moved, and its old place was trusted here: the answer is there to carry.
+      logs.length = 0;
+      const was = path.join(base, 'old-place');
+      fs.writeFileSync(
+        path.join(cc, '.claude.json'),
+        JSON.stringify({ projects: { [was]: { hasTrustDialogAccepted: true } } }),
+      );
+      const moves = path.join(base, 'state-trust', 'vdx', 'moves');
+      fs.mkdirSync(moves, { recursive: true });
+      fs.writeFileSync(path.join(moves, 'moved'), `2026-12-20\t${was}\t${root}\n`);
+      const moved = d();
+      moved.env['XDG_STATE_HOME'] = path.join(base, 'state-trust');
+      expect(runAi({ ...opts, path: root, detach: true }, moved)).toBe(EXIT_LAUNCH_FAILED);
+      expect(logs.join('\n')).toContain(
+        `it trusted ${was}, where the project was — carry that over: vdx doctor --fix ${shellQuote(root)}`,
+      );
     } finally {
       killServer(tmux);
     }

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { shellQuote } from './ai.ts';
-import { type MoveDeps, tilde } from './move.ts';
+import { type MoveDeps, tilde } from './move-steps.ts';
 
 /**
  * What is a project's own, not its repo's — commits no remote branch has, stashes, uncommitted and
@@ -308,7 +308,7 @@ function readme(state: OwnState): string {
 }
 
 /** A set that did not come out whole goes, and `<place>.own/` with it when nothing else is there. */
-export function dropSet(set: string): void {
+function dropSet(set: string): void {
   fs.rmSync(set, { recursive: true, force: true });
   try {
     fs.rmdirSync(path.dirname(set));
@@ -327,14 +327,16 @@ function writeState(set: string, state: OwnState): void {
  * `vdx take`, before the pause: a second clone's ignored files that Syncthing carries, beside its place, so the
  * link can take it. Returns the set's folder, or null after the reason is said.
  */
-export function keepSecondClone(
+function keepSecondClone(
   clone: string,
   own: Own,
   gitExtras: string[],
   today: string,
   deps: MoveDeps,
+  onSet: (set: string) => void,
 ): { set: string } | { error: string } {
   const set = newSet(clone, 'second clone', today);
+  onSet(set);
   const state: OwnState = {
     kind: 'second clone',
     date: today,
@@ -361,14 +363,13 @@ export function keepSecondClone(
   return { error: failed };
 }
 
-/** What `stashAside` set aside in a repository, and how to put it back. */
-export interface Aside {
+/** What `stashAside` set aside in a repository; `undoPrepared` puts it back. */
+interface Aside {
   branch: string | null;
   head: string | null;
   stashes: { sha: string; message: string }[];
   work: boolean;
   detached: boolean;
-  undo: () => void;
 }
 
 /**
@@ -377,7 +378,7 @@ export interface Aside {
  * ref has `refs/vdx-own/head` — so that every bit of it is a ref the clone on the shelf can fetch (DL #33). null —
  * git stash failed, nothing changed.
  */
-export function stashAside(repo: string, own: Own, today: string, deps: MoveDeps): Aside | null {
+function stashAside(repo: string, own: Own, today: string, deps: MoveDeps): Aside | null {
   const git = gitIn(repo, deps.sh);
   const branch = git(['symbolic-ref', '-q', '--short', 'HEAD']);
   const head = git(['rev-parse', 'HEAD']);
@@ -400,10 +401,6 @@ export function stashAside(repo: string, own: Own, today: string, deps: MoveDeps
     stashes,
     work,
     detached,
-    undo: () => {
-      dropRefs(git, 'refs/vdx-own');
-      if (work) git(['stash', 'pop', '-q', '--index'], false);
-    },
   };
 }
 
@@ -412,14 +409,16 @@ export function stashAside(repo: string, own: Own, today: string, deps: MoveDeps
  * `.git` unknown to git, beside the clone on the shelf in `<clone>.own/<date> second checkout <name>/`, with
  * `state.json` and a README that says where its refs went.
  */
-export function keepSecondCheckout(
+function keepSecondCheckout(
   repo: string,
   clone: string,
   input: { own: Own; extras: string[]; aside: Aside; refs: string; name: string },
   today: string,
   deps: MoveDeps,
+  onSet: (set: string) => void,
 ): { set: string } | { error: string } {
   const set = newSet(clone, 'second checkout', today, input.name);
+  onSet(set);
   const state: OwnState = {
     kind: 'second checkout',
     date: today,
@@ -457,10 +456,80 @@ function serverBranch(git: ReturnType<typeof gitIn>): { local: string; remote: s
 }
 
 /**
+ * How far `keepOwn` got, kept with the move: an interrupted one is taken back while nothing has gone from the clone,
+ * and finished once the set is whole.
+ */
+interface Kept {
+  set: string;
+  /** The newest stash entry before the uncommitted work became one. */
+  before: string;
+  /** Everything is in the set and read back: from here on the clone loses its own. */
+  whole?: { server: { local: string; remote: string }; said: string };
+}
+
+/** The clone as it was before an interrupted `keepOwn`: its set goes, the uncommitted work comes out of the stash. */
+function takeBackOwn(repo: string, kept: Kept, today: string, deps: MoveDeps): void {
+  const git = gitIn(repo, deps.sh);
+  dropSet(kept.set);
+  dropRefs(git, 'refs/vdx-own');
+  const top = git(['stash', 'list', '-1', '--format=%H %gs']).out;
+  if (top.endsWith(`vdx shelve ${today}`) && top.split(' ')[0] !== kept.before)
+    git(['stash', 'pop', '-q', '--index'], false);
+}
+
+/**
+ * Whether a whole set holds all that is the clone's own now — hours may have passed since it was made: the branches at
+ * the same commits, no other stash entry, nothing uncommitted, what is left of the ignored files as it was copied.
+ */
+function inSet(repo: string, set: string, state: OwnState, deps: MoveDeps): boolean {
+  const git = gitIn(repo, deps.sh);
+  const bundle = path.join(set, 'work.bundle');
+  const heads = fs.existsSync(bundle) ? git(['bundle', 'list-heads', bundle]).out.split('\n') : [];
+  const unpushed = (ref: string) => git(['rev-list', '-1', ref, '--not', '--remotes']).out !== '';
+  const branches = git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads']);
+  if (!branches.ok || branches.out.split('\n').some((l) => l && unpushed(l.split(' ')[1]!) && !heads.includes(l)))
+    return false;
+  if (!git(['symbolic-ref', '-q', 'HEAD']).ok && unpushed('HEAD') && git(['rev-parse', 'HEAD']).out !== state.head)
+    return false;
+  const stashes = git(['stash', 'list', '--format=%H']).out.split('\n').filter(Boolean);
+  if (stashes.some((sha) => !state.stashes.some((x) => x.sha === sha))) return false;
+  const status = git(['status', '--porcelain']);
+  if (!status.ok || status.out) return false;
+  return state.files.every((e) => {
+    const [now, copy] = [path.join(repo, e), path.join(set, 'files', e)];
+    if (!present(now)) return true;
+    const ran = deps.sh(
+      [
+        `out=$(diff -rq --no-dereference ${shellQuote(now)} ${shellQuote(copy)} 2>/dev/null); [ $? -lt 2 ] || exit 1`,
+        `printf '%s\\n' "$out" | grep -v -F ${shellQuote(`Only in ${copy}`)} | grep -q . && exit 1`,
+        'exit 0',
+      ].join('\n'),
+    );
+    return !!ran && ran.status === 0;
+  });
+}
+
+/** All of it is in the set: the clone goes onto the server branch, clean. Can be run again. */
+function clearOwn(repo: string, kept: Kept, state: OwnState, deps: MoveDeps): { ok: boolean; lines: string[] } {
+  const git = gitIn(repo, deps.sh);
+  const { server, said } = kept.whole!;
+  dropRefs(git, 'refs/vdx-own');
+  if (state.stashes.length) git(['stash', 'clear'], false);
+  for (const e of state.files) deps.sh(`rm -rf ${shellQuote(path.join(repo, e))}`);
+  if (!git(['checkout', '-q', '-B', server.local, server.remote], false).ok)
+    return {
+      ok: false,
+      lines: [said, `✗ git checkout ${server.remote} failed — the clone stays on ${state.branch ?? 'HEAD'}`],
+    };
+  for (const b of state.branches.filter((x) => x !== server.local)) git(['branch', '-q', '-D', b], false);
+  return { ok: true, lines: [said, `the clone is on ${server.remote}, as the server has it`] };
+}
+
+/**
  * `vdx shelve`, after the move, on this machine: what is the project's own goes beside it, then the clone goes
  * onto the server branch, clean. Lines for the person; ok false — a step failed, and what stays is said.
  */
-export function keepOwn(
+function keepOwn(
   repo: string,
   today: string,
   deps: MoveDeps,
@@ -468,8 +537,22 @@ export function keepOwn(
    * What the plan read as its own at the old place: there Syncthing's index tells what it ignores, on the shelf
    * right after the move it does not yet (Sidetrack #11). Read again when not given.
    */
-  known?: Own,
+  known: Own | undefined,
+  progress: { kept?: Kept },
+  note: () => void,
 ): { ok: boolean; lines: string[] } {
+  if (progress.kept) {
+    const { kept } = progress;
+    if (kept.whole) {
+      const state = JSON.parse(fs.readFileSync(path.join(kept.set, 'state.json'), 'utf8')) as OwnState;
+      if (inSet(repo, kept.set, state, deps)) return clearOwn(repo, kept, state, deps);
+      deps.log(
+        `  ⚠ ${kept.set} holds its own as it was before the interruption; what is there now goes into a set of its own`,
+      );
+    } else takeBackOwn(repo, kept, today, deps);
+    delete progress.kept;
+    note();
+  }
   const own = known ?? ownOf(repo, deps);
   if (own.commits === null)
     return { ok: false, lines: [`✗ git cannot tell what of ${repo} is its own — it stays inside the clone`] };
@@ -489,8 +572,13 @@ export function keepOwn(
       ],
     };
   const set = newSet(repo, 'shelve', today);
+  const kept: Kept = { set, before: git(['rev-parse', '-q', '--verify', 'refs/stash']).out };
+  progress.kept = kept;
+  note();
   const stays = (why: string) => {
     dropSet(set);
+    delete progress.kept;
+    note();
     return {
       ok: false,
       lines: [
@@ -554,40 +642,36 @@ export function keepOwn(
     return stays(failed);
   }
   // All of it is beside the clone: now the clone goes onto the server branch, clean.
-  dropTemp();
-  if (stashes.length) git(['stash', 'clear'], false);
-  for (const e of own.carried) deps.sh(`rm -rf ${shellQuote(path.join(repo, e))}`);
-  const lines = [
-    `⚠ its own — ${[
-      ...(own.commits
-        ? [`${own.commits} commit(s) on ${branches.length ? branches.join(', ') : 'a detached HEAD'}`]
-        : []),
-      ...(work ? [`${own.uncommitted} uncommitted`] : []),
-      ...(stashes.length - (work ? 1 : 0) > 0 ? [`${stashes.length - (work ? 1 : 0)} stash(es)`] : []),
-      ...(own.carried.length ? [own.carried.join(', ')] : []),
-    ].join(
-      ', ',
-    )} — kept beside it in ${path.basename(path.dirname(set))}/${path.basename(set)}/; vdx take brings it back`,
-  ];
-  if (!git(['checkout', '-q', '-B', server.local, server.remote], false).ok) {
-    lines.push(`✗ git checkout ${server.remote} failed — the clone stays on ${branch.out || 'HEAD'}`);
-    return { ok: false, lines };
+  const said = `⚠ its own — ${[
+    ...(own.commits
+      ? [`${own.commits} commit(s) on ${branches.length ? branches.join(', ') : 'a detached HEAD'}`]
+      : []),
+    ...(work ? [`${own.uncommitted} uncommitted`] : []),
+    ...(stashes.length - (work ? 1 : 0) > 0 ? [`${stashes.length - (work ? 1 : 0)} stash(es)`] : []),
+    ...(own.carried.length ? [own.carried.join(', ')] : []),
+  ].join(
+    ', ',
+  )} — kept beside it in ${path.basename(path.dirname(set))}/${path.basename(set)}/; vdx take brings it back`;
+  kept.whole = { server, said };
+  note();
+  return clearOwn(repo, kept, state, deps);
+}
+
+/** A set that is back in the project, while it is deleted. */
+const GONE = '.vdx-gone';
+
+function namesIn(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
   }
-  for (const b of branches.filter((x) => x !== server.local)) git(['branch', '-q', '-D', b], false);
-  lines.push(`the clone is on ${server.remote}, as the server has it`);
-  return { ok: true, lines };
 }
 
 /** The sets of kind `shelve` beside a place, oldest first. */
 function shelveSets(place: string): string[] {
   const dir = `${place}${OWN_SUFFIX}`;
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir);
-  } catch {
-    return [];
-  }
-  return names
+  return namesIn(dir)
     .filter((n) => / shelve( \d+)?$/.test(n) && fs.existsSync(path.join(dir, n, 'state.json')))
     .sort()
     .map((n) => path.join(dir, n));
@@ -596,14 +680,9 @@ function shelveSets(place: string): string[] {
 /** Sets beside a place that `vdx take` does not bring back: a second clone's. */
 export function otherSets(place: string): string[] {
   const dir = `${place}${OWN_SUFFIX}`;
-  try {
-    return fs
-      .readdirSync(dir)
-      .filter((n) => !/ shelve( \d+)?$/.test(n))
-      .map((n) => path.join(dir, n));
-  } catch {
-    return [];
-  }
+  return namesIn(dir)
+    .filter((n) => !/ shelve( \d+)?$/.test(n) && !n.endsWith(GONE))
+    .map((n) => path.join(dir, n));
 }
 
 export function hasShelveSets(place: string): boolean {
@@ -615,11 +694,20 @@ export function hasShelveSets(place: string): boolean {
  * comes back into the project — branches (one that went another way meanwhile: `<branch>-shelved-<date>`), stash
  * entries, the uncommitted work (`git stash pop --index`; a conflict leaves the entry, named), the files git
  * ignores (one already there and different stays in the set, named). A set is removed only when all of it is back.
+ * Can be run again after an interruption: what came back is told from what did not.
  */
-export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: boolean; lines: string[] } {
+function restoreOwn(
+  repo: string,
+  place: string,
+  deps: MoveDeps,
+  progress: { popping?: string[] },
+  note: () => void,
+): { ok: boolean; lines: string[] } {
   const git = gitIn(repo, deps.sh);
   const lines: string[] = [];
   let ok = true;
+  for (const gone of namesIn(`${place}${OWN_SUFFIX}`).filter((n) => n.endsWith(GONE)))
+    fs.rmSync(path.join(`${place}${OWN_SUFFIX}`, gone), { recursive: true, force: true });
   for (const set of shelveSets(place)) {
     let state: OwnState;
     try {
@@ -677,13 +765,23 @@ export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: b
         )
           left.push(`checkout ${state.branch}`);
       // Stash entries, oldest first, so the newest is stash@{0} again.
+      const before = git(['stash', 'list', '--format=%H']).out.split('\n');
+      const popped = progress.popping?.includes(set) === true && !before.includes(state.stashes[0]?.sha ?? '');
       for (let n = state.stashes.length - 1; n >= 0; n--) {
         const s = state.stashes[n]!;
+        // Back since an interrupted take.
+        if (before.includes(s.sha) || (n === 0 && popped)) continue;
         if (!SHA.test(s.sha) || !git(['stash', 'store', '-m', s.message, s.sha], false).ok)
           left.push(`stash ${s.message}`);
       }
-      if (state.work && !git(['stash', 'pop', '-q', '--index'], false).ok)
-        lines.push(`the uncommitted work did not apply cleanly — it is stash@{0} (${state.stashes[0]?.message ?? ''})`);
+      if (state.work && !popped) {
+        progress.popping = [...(progress.popping ?? []), set];
+        note();
+        if (!git(['stash', 'pop', '-q', '--index'], false).ok)
+          lines.push(
+            `the uncommitted work did not apply cleanly — it is stash@{0} (${state.stashes[0]?.message ?? ''})`,
+          );
+      }
       dropRefs(git, 'refs/vdx-own/back');
     }
     for (const e of state.files) {
@@ -695,7 +793,10 @@ export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: b
       const to = path.join(repo, e);
       const ran = present(to)
         ? deps.sh(same(from, to))
-        : deps.sh(`mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(to)}`);
+        : // Under a name of its own until it is whole: half a copy would read as a different one there.
+          deps.sh(
+            `rm -rf ${shellQuote(`${to}.vdx-part`)}; mkdir -p ${shellQuote(path.dirname(to))} && cp -pR ${shellQuote(from)} ${shellQuote(`${to}.vdx-part`)} && mv ${shellQuote(`${to}.vdx-part`)} ${shellQuote(to)}`,
+          );
       if (!ran || ran.status !== 0) left.push(e);
     }
     if (left.length) {
@@ -703,7 +804,8 @@ export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: b
       ok = false;
       continue;
     }
-    fs.rmSync(set, { recursive: true, force: true });
+    fs.renameSync(set, `${set}${GONE}`);
+    fs.rmSync(`${set}${GONE}`, { recursive: true, force: true });
     lines.push(`✓ ${path.basename(set)}: its own is back in the project`);
   }
   try {
@@ -712,4 +814,213 @@ export function restoreOwn(repo: string, place: string, deps: MoveDeps): { ok: b
     // other sets stay, or none was there
   }
   return { ok, lines };
+}
+
+/** A ref of the second clone the project lacks: its sha, its name (`refs/remotes/origin/legacy`). */
+export interface Ref {
+  sha: string;
+  ref: string;
+}
+
+export const SECOND_CLONE_REFS = 'refs/vdx-second-clone';
+
+/**
+ * The second clone's refs the project lacks, in every namespace (claude-memory-in-project DL #30, #32): a ref to a
+ * commit no ref of the project reaches; a tag, or a ref to anything but a commit, the project does not have as it is.
+ * Not `refs/stash` (a clone with stash entries is its own, never replaced) nor a remote's `HEAD`
+ * (`refs/remotes/<remote>/HEAD`); a `HEAD` in any other namespace goes, as `refs/shelf/was/<date>/HEAD` (infra-hq
+ * `take-skips-any-head-ref`, Sidetrack #17). null — git could not tell.
+ * `finamtrade-modules` lost 14 server branches, a tag and its master with the clone, `ktalk-summary` its
+ * `refs/shelf/was/*`.
+ */
+export function missingRefs(clone: string, project: string, deps: MoveDeps): Ref[] | null {
+  const p = shellQuote(project);
+  const exact = `[ "$(git -C ${p} --no-optional-locks rev-parse -q --verify "$ref" 2>/dev/null)" = "$sha" ] || echo "missing $sha $ref"`;
+  const ran = deps.sh(
+    [
+      `cd ${shellQuote(clone)} || exit 1`,
+      `refs=$(git --no-optional-locks for-each-ref --format='%(objectname) %(objecttype) %(refname)') || exit 1`,
+      'printf "%s\\n" "$refs" | while read -r sha type ref; do',
+      '  [ -n "$ref" ] || continue',
+      '  case "$ref" in',
+      '    (refs/remotes/*/HEAD|refs/stash) ;;',
+      `    (refs/tags/*) ${exact};;`,
+      `    (*) if [ "$type" != commit ]; then ${exact}`,
+      `        elif git -C ${p} cat-file -e "$sha^{commit}" 2>/dev/null && [ -z "$(git -C ${p} --no-optional-locks rev-list -n 1 "$sha" --not --all 2>/dev/null)" ]; then :`,
+      '        else echo "missing $sha $ref"; fi;;',
+      '  esac',
+      'done',
+      'echo done',
+    ].join('\n'),
+  );
+  const lines = (ran?.stdout ?? '').split('\n');
+  if (!ran || ran.status !== 0 || !lines.includes('done')) return null;
+  return lines.flatMap((l) => {
+    const m = /^missing ([0-9a-f]{40,64}) (refs\/\S+)$/.exec(l);
+    return m ? [{ sha: m[1]!, ref: m[2]! }] : [];
+  });
+}
+
+/**
+ * Before the pause: the refs one clone has and another lacks go into the other under `refs/vdx-second-clone/<date>/`
+ * (and `<name>/` below it, when given), each read back. Whether all did; when not, none stays and the reason is said.
+ */
+function keepRefs(clone: string, project: string, missing: Ref[], base: string, deps: MoveDeps): boolean {
+  const git = gitOut(project, deps);
+  const fetched = git([
+    'fetch',
+    '-q',
+    '--no-tags',
+    '--no-write-fetch-head',
+    clone,
+    ...missing.map((r) => `+${r.ref}:${keptRef(base, r)}`),
+  ]);
+  const wrong = missing.filter((r) => git(['rev-parse', '-q', '--verify', keptRef(base, r)])?.stdout.trim() !== r.sha);
+  if (!fetched || fetched.status !== 0 || wrong.length) {
+    dropKept({ repo: project, names: missing.map((r) => keptRef(base, r)) }, deps);
+    const why = fetched && fetched.status !== 0 ? fetched.stdout.trim().split('\n').pop() : '';
+    deps.log(
+      `✗ ${path.basename(clone)}: its refs did not go into ${path.basename(project)}${why ? ` — ${why}` : ''}; nothing moves`,
+    );
+    return false;
+  }
+  deps.log(`✓ ${path.basename(clone)}: ${missing.length} ref(s) → ${path.basename(project)} under ${base}/`);
+  return true;
+}
+
+const keptRef = (base: string, r: Ref) => `${base}/${r.ref.slice('refs/'.length)}`;
+
+const gitOut = (repo: string, deps: MoveDeps) => (args: string[]) =>
+  deps.sh(`git -C ${shellQuote(repo)} ${args.map(shellQuote).join(' ')} 2>&1`);
+
+function dropKept(kept: { repo: string; names: string[] }, deps: MoveDeps): void {
+  for (const ref of kept.names) gitOut(kept.repo, deps)(['update-ref', '-d', ref]);
+}
+
+export function named(list: string[], max = 4): string {
+  return list.length <= max ? list.join(', ') : `${list.slice(0, max).join(', ')} and ${list.length - max} more`;
+}
+
+/** A step's lines, under the project in the output; whether it went through. */
+function said(result: { ok: boolean; lines: string[] }, deps: MoveDeps): boolean {
+  for (const l of result.lines) deps.log(`  ${l}`);
+  return result.ok;
+}
+
+/**
+ * What goes beside a clone on the shelf, or into it, before the pause (`vdx take` of a project whose second clone gives
+ * its place to the link; `vdx shelve` of a second checkout). Data, not a function: the process that does it is not the
+ * one that planned it (move-finishes-or-rolls-back DL #2).
+ */
+export type Prepare =
+  | { kind: 'second clone'; clone: string; project: string; refs: Ref[]; own: Own; extras: string[] }
+  | { kind: 'second checkout'; checkout: string; clone: string; own: Own; extras: string[]; name: string };
+
+/** What a `Prepare` made: noted before it is made, undone when nothing moves. */
+export interface Undo {
+  sets: string[];
+  refs: { repo: string; names: string[] }[];
+  /** The checkout whose uncommitted work became a stash entry, and its newest entry before that. */
+  aside?: { repo: string; message: string; before: string };
+}
+
+/** Undoes what was prepared; what was noted and not made is passed by. */
+export function undoPrepared(undo: Undo, deps: MoveDeps): void {
+  for (const set of undo.sets) dropSet(set);
+  for (const kept of undo.refs) dropKept(kept, deps);
+  if (!undo.aside) return;
+  const git = gitIn(undo.aside.repo, deps.sh);
+  dropRefs(git, 'refs/vdx-own');
+  const top = git(['stash', 'list', '-1', '--format=%H %gs']).out;
+  if (top.endsWith(undo.aside.message) && top.split(' ')[0] !== undo.aside.before)
+    git(['stash', 'pop', '-q', '--index'], false);
+}
+
+/** Does the steps before the pause; `note` keeps each undo before its step. false — failed, said and undone. */
+export function prepareOwn(p: Prepare, today: string, deps: MoveDeps, note: (undo: Undo) => void): boolean {
+  const undo: Undo = { sets: [], refs: [] };
+  const fail = (why?: string) => {
+    if (why) deps.log(why);
+    undoPrepared(undo, deps);
+    return false;
+  };
+  const kept = (repo: string, base: string, refs: Ref[]) => {
+    undo.refs.push({ repo, names: refs.map((r) => keptRef(base, r)) });
+    note(undo);
+  };
+  const onSet = (set: string) => {
+    undo.sets.push(set);
+    note(undo);
+  };
+  if (p.kind === 'second clone') {
+    const base = `${SECOND_CLONE_REFS}/${today}`;
+    if (p.refs.length) {
+      kept(p.project, base, p.refs);
+      if (!keepRefs(p.clone, p.project, p.refs, base, deps)) return fail();
+    }
+    if (!p.own.carried.length && !p.extras.length) return true;
+    const label = path.basename(p.clone);
+    const made = keepSecondClone(p.clone, p.own, p.extras, today, deps, onSet);
+    if ('error' in made) return fail(`✗ ${label}: its files did not go beside it — ${made.error}`);
+    deps.log(
+      `✓ ${label}: ${named([...p.own.carried, ...p.extras.map((e) => `.git/${e}`)])} → ${tilde(made.set, deps.home)}/`,
+    );
+    return true;
+  }
+  const label = path.basename(p.checkout);
+  const base = `${SECOND_CLONE_REFS}/${today}/${p.name}`;
+  undo.aside = {
+    repo: p.checkout,
+    message: `vdx shelve ${today}`,
+    before: gitIn(p.checkout, deps.sh)(['rev-parse', '-q', '--verify', 'refs/stash']).out,
+  };
+  note(undo);
+  const aside = stashAside(p.checkout, p.own, today, deps);
+  if (!aside) return fail(`✗ ${label}: git stash could not take its uncommitted work; nothing moves`);
+  const now = missingRefs(p.checkout, p.clone, deps);
+  if (!now) return fail(`✗ ${label}: git cannot tell which of its refs the clone has; nothing moves`);
+  if (now.length) {
+    kept(p.clone, base, now);
+    if (!keepRefs(p.checkout, p.clone, now, base, deps)) return fail();
+  }
+  if (!now.length && !p.own.carried.length && !p.extras.length) return true;
+  const made = keepSecondCheckout(
+    p.checkout,
+    p.clone,
+    { own: p.own, extras: p.extras, aside, refs: base, name: p.name },
+    today,
+    deps,
+    onSet,
+  );
+  if ('error' in made) return fail(`✗ ${label}: its files did not go beside the clone — ${made.error}; nothing moves`);
+  deps.log(
+    `✓ ${label}: state.json${p.own.carried.length || p.extras.length ? ' and its files' : ''} → ${tilde(made.set, deps.home)}/`,
+  );
+  return true;
+}
+
+/**
+ * After the move, on this machine, once Syncthing settled on the new place (DL #31): what the project keeps beside it
+ * on the shelf — `vdx take` brings it back, `vdx shelve` puts it there.
+ */
+export type Finish = { kind: 'restore'; place: string; popping?: string[] } | { kind: 'keep'; own: Own; kept?: Kept };
+
+/**
+ * `again` — an earlier process began it: what is its own is read anew, part of it may be beside the clone already.
+ * `note` keeps `f` as it stands, before each step that could not be told from its result later.
+ */
+export function finishOwn(
+  f: Finish,
+  project: string,
+  today: string,
+  again: boolean,
+  deps: MoveDeps,
+  note: () => void = () => {},
+): boolean {
+  return said(
+    f.kind === 'restore'
+      ? restoreOwn(project, f.place, deps, f, note)
+      : keepOwn(project, today, deps, again ? undefined : f.own, f, note),
+    deps,
+  );
 }
