@@ -73,6 +73,7 @@ import {
   currentCmux,
   forgetTabRecord,
   foregroundByTty,
+  PS_MAX_BUFFER,
   ttyBySurface,
   planTabs,
   readTabRecord,
@@ -982,7 +983,7 @@ export function onPath(bin: string, env: NodeJS.ProcessEnv = process.env): boole
 
 export function listProcesses(): ProcInfo[] {
   // -A (all processes) means the same on macOS and Linux; -e does not.
-  return parsePs(execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }));
+  return parsePs(execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER }));
 }
 
 /** How a process finds out which terminal device it has: as `ps` names it, and the device numbers. */

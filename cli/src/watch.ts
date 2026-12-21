@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { errorMessage } from './narrow.ts';
 
 /**
  * `vdx ai --watch` — the cmux tab that shows every tmux session of the machines (crystal
@@ -370,80 +371,95 @@ export function watch(config: WatchConfig, deps: WatchDeps): number {
   );
   let remoteCache = new Map<string, WatchedSession[] | null>();
   const silentSaid = new Set<string>();
+  // A pass that throws is a pass missed, not the end of the watch: m3, 2026-12-21 — `ps` printed past node's
+  // 1 MiB once, and the watcher was gone until the person saw it. Said once while it keeps failing alike.
+  let failSaid: string | null = null;
   for (let pass = 0; config.passes === undefined || pass < config.passes; pass++) {
     if (pass > 0) deps.sleep(config.passMs);
-    const sessions: WatchedSession[] = [];
-    const answered: string[] = [];
-    const fresh: string[] = [];
-    const local = deps.local();
-    if (local) {
-      sessions.push(...local);
-      answered.push(config.here);
-      fresh.push(config.here);
-    }
-    const asked = pass % config.remoteEvery === 0;
-    if (asked) remoteCache = new Map(others.map((m) => [m, deps.remote(m)]));
-    for (const m of others) {
-      const theirs = remoteCache.get(m) ?? null;
-      if (theirs) {
-        sessions.push(...theirs);
-        answered.push(m);
-        if (asked) fresh.push(m);
-        silentSaid.delete(m);
-      } else if (!silentSaid.has(m)) {
-        deps.log(`  ${m} does not answer (or its vdx is older than --sessions): its sessions wait`);
-        silentSaid.add(m);
+    try {
+      const sessions: WatchedSession[] = [];
+      const answered: string[] = [];
+      const fresh: string[] = [];
+      const local = deps.local();
+      if (local) {
+        sessions.push(...local);
+        answered.push(config.here);
+        fresh.push(config.here);
       }
-    }
-    const list = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out);
-    if (!list) continue;
-    const plan = planPass({
-      seat: config.seat,
-      answered,
-      fresh,
-      sessions,
-      workspaces: list,
-      memory,
-      warm: deps.now() - started >= config.warmMs,
-      now: deps.now(),
-    });
-    memory = plan.memory;
-    for (const tab of plan.gone)
-      deps.log(`  ${label(tab.key)}: its tab is gone while the session runs — a new one if no terminal here shows it`);
-    for (const tab of plan.doubled) deps.log(`  ${label(tab.key)}: another terminal here shows it — its tab closed`);
-    for (const tab of plan.left)
-      deps.log(`  ${label(tab.key)}: its tab went over to another session — left as it is, the session gets a new one`);
-    for (const tab of plan.failed)
-      deps.log(`  ✗ ${label(tab.key)}: its tab did not attach — tried again in ${RETRY_MS / 60_000} min`);
-    const quiet = new Set([...plan.doubled, ...plan.failed]);
-    for (const tab of plan.close) {
-      deps.cmux(['workspace', 'close', tab.ref]);
-      if (!quiet.has(tab)) deps.log(`  ${label(tab.key)}: the session ended — its tab closed`);
-    }
-    for (const s of plan.open) {
-      const args = [
-        'workspace',
-        'create',
-        '--focus',
-        'false',
-        '--group',
-        group,
-        ...(s.machine === config.here && s.path && isDir(s.path) ? ['--cwd', s.path] : []),
-        '--command',
-        attachCommand(s, config.here, config.seat, config.seatVar, config.tmux),
-      ];
-      const res = deps.cmux(args);
-      const ref = res.status === 0 ? parseCreated(res.out) : null;
-      if (!ref) {
-        deps.log(`  ✗ ${label(keyOf(s))}: cmux did not open its tab — ${res.out.trim().split('\n')[0] ?? ''}`);
-        continue;
+      const asked = pass % config.remoteEvery === 0;
+      if (asked) remoteCache = new Map(others.map((m) => [m, deps.remote(m)]));
+      for (const m of others) {
+        const theirs = remoteCache.get(m) ?? null;
+        if (theirs) {
+          sessions.push(...theirs);
+          answered.push(m);
+          if (asked) fresh.push(m);
+          silentSaid.delete(m);
+        } else if (!silentSaid.has(m)) {
+          deps.log(`  ${m} does not answer (or its vdx is older than --sessions): its sessions wait`);
+          silentSaid.add(m);
+        }
       }
-      // Its `id` now if cmux's list has the tab already; else a later pass takes it by `ref` (DL #6).
-      const id = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out)?.find((w) => w.ref === ref)?.id;
-      memory.tabs.push({ ...(id ? { id } : {}), ref, key: keyOf(s) });
-      deps.log(`  ${label(keyOf(s))}: no terminal here showed it — a tab in «${WATCH_GROUP}»`);
+      const list = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out);
+      if (!list) continue;
+      const plan = planPass({
+        seat: config.seat,
+        answered,
+        fresh,
+        sessions,
+        workspaces: list,
+        memory,
+        warm: deps.now() - started >= config.warmMs,
+        now: deps.now(),
+      });
+      memory = plan.memory;
+      for (const tab of plan.gone)
+        deps.log(
+          `  ${label(tab.key)}: its tab is gone while the session runs — a new one if no terminal here shows it`,
+        );
+      for (const tab of plan.doubled) deps.log(`  ${label(tab.key)}: another terminal here shows it — its tab closed`);
+      for (const tab of plan.left)
+        deps.log(
+          `  ${label(tab.key)}: its tab went over to another session — left as it is, the session gets a new one`,
+        );
+      for (const tab of plan.failed)
+        deps.log(`  ✗ ${label(tab.key)}: its tab did not attach — tried again in ${RETRY_MS / 60_000} min`);
+      const quiet = new Set([...plan.doubled, ...plan.failed]);
+      for (const tab of plan.close) {
+        deps.cmux(['workspace', 'close', tab.ref]);
+        if (!quiet.has(tab)) deps.log(`  ${label(tab.key)}: the session ended — its tab closed`);
+      }
+      for (const s of plan.open) {
+        const args = [
+          'workspace',
+          'create',
+          '--focus',
+          'false',
+          '--group',
+          group,
+          ...(s.machine === config.here && s.path && isDir(s.path) ? ['--cwd', s.path] : []),
+          '--command',
+          attachCommand(s, config.here, config.seat, config.seatVar, config.tmux),
+        ];
+        const res = deps.cmux(args);
+        const ref = res.status === 0 ? parseCreated(res.out) : null;
+        if (!ref) {
+          deps.log(`  ✗ ${label(keyOf(s))}: cmux did not open its tab — ${res.out.trim().split('\n')[0] ?? ''}`);
+          continue;
+        }
+        // Its `id` now if cmux's list has the tab already; else a later pass takes it by `ref` (DL #6).
+        const id = parseWorkspaces(deps.cmux(['workspace', 'list', '--json']).out)?.find((w) => w.ref === ref)?.id;
+        memory.tabs.push({ ...(id ? { id } : {}), ref, key: keyOf(s) });
+        deps.log(`  ${label(keyOf(s))}: no terminal here showed it — a tab in «${WATCH_GROUP}»`);
+      }
+      writeState(deps.stateFile, { pid: deps.pid, started, workspace: own, memory });
+      failSaid = null;
+    } catch (e) {
+      const why = errorMessage(e).split('\n')[0] ?? '';
+      if (why !== failSaid)
+        deps.log(`  ✗ a pass failed — ${why}; the watch goes on, the next pass in ${config.passMs / 1000} s`);
+      failSaid = why;
     }
-    writeState(deps.stateFile, { pid: deps.pid, started, workspace: own, memory });
   }
   return 0;
 }

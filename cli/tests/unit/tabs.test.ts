@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { listProcesses } from '../../src/ai.ts';
 import {
   type CmuxPanel,
   type CmuxSnapshot,
@@ -10,9 +11,11 @@ import {
   cmuxDir,
   cmuxJustStarted,
   currentCmux,
+  foregroundByTty,
   planTabs,
   readTabRecord,
   returnTabs,
+  ttyBySurface,
   writeTabRecord,
 } from '../../src/tabs.ts';
 
@@ -336,5 +339,47 @@ describe('returnTabs: the keystrokes and the new tab', () => {
     // A record of its own is left as it was.
     writeTabRecord(home, { kind: 'here', surface: 'K', session: 'k@lft', socket: null, at: 7 });
     expect(readTabRecord(home, 'K')).toEqual({ kind: 'here', surface: 'K', session: 'k@lft', socket: null, at: 7 });
+  });
+});
+
+// m3, 2026-12-21: `ps -A -o pid=,ppid=,args=` printed past node's 1 MiB and `vdx ai --watch` fell on ENOBUFS;
+// `ps -Eww -A` stood at 0.98 MiB. A `ps` on PATH that prints 2 MiB: every line is read, the last one too.
+describe('ps over every process: past node’s 1 MiB', () => {
+  let dir: string;
+  let pathBefore: string | undefined;
+  beforeEach(() => {
+    dir = tmpDir('vdx-ps-');
+    // Each line past 100 bytes, 20000 of them: 2.4 MiB.
+    const lines = (format: string, args = 'i, i') =>
+      `awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "${format}\\n", ${args} }'`;
+    fs.writeFileSync(
+      path.join(dir, 'ps'),
+      [
+        '#!/bin/sh',
+        'case "$*" in',
+        `  *pid=,ppid=,args=*) ${lines('%6d 1 /usr/bin/fake-%0100d')} ;;`,
+        `  *tty=,command=*) ${lines('ttys%d /bin/zsh -l %0100d CMUX_SURFACE_ID=S-%d', 'i, 0, i')} ;;`,
+        `  *tty=,state=,comm=*) ${lines('ttys%d S+ /bin/zsh%0100d')} ;;`,
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    pathBefore = process.env['PATH'];
+    process.env['PATH'] = `${dir}${path.delimiter}${pathBefore ?? ''}`;
+  });
+  afterEach(() => {
+    process.env['PATH'] = pathBefore;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('listProcesses, ttyBySurface and foregroundByTty read all of it', () => {
+    const procs = listProcesses();
+    expect(procs).toHaveLength(20000);
+    expect(procs.at(-1)).toMatchObject({ pid: 20000, ppid: 1 });
+    const surfaces = ttyBySurface();
+    expect(surfaces.size).toBe(20000);
+    expect(surfaces.get('S-20000')).toBe('ttys20000');
+    expect(foregroundByTty().has('ttys20000')).toBe(true);
   });
 });

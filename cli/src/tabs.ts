@@ -184,9 +184,16 @@ export function cmuxJustStarted(before: CmuxSnapshot | null, now: number = Date.
     : null;
 }
 
+/**
+ * What `ps` over every process may print: node's own limit, 1 MiB, is not enough — m3, 2026-12-21: `vdx ai --watch`
+ * fell on ENOBUFS from `ps -A -o pid=,ppid=,args=`, and `ps -Eww -A` printed 0.98 MiB with nothing unusual running.
+ */
+export const PS_MAX_BUFFER = 64 * 1024 * 1024;
+
 /** The processes a terminal runs in front, by the terminal: `ps` reads alike on macOS of either architecture. */
 export function foregroundByTty(): Map<string, string[]> {
-  const out = spawnSync('ps', ['-A', '-o', 'tty=,state=,comm='], { encoding: 'utf8' }).stdout ?? '';
+  const out =
+    spawnSync('ps', ['-A', '-o', 'tty=,state=,comm='], { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER }).stdout ?? '';
   const map = new Map<string, string[]>();
   for (const line of out.split('\n')) {
     const m = /^\s*(\S+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
@@ -203,7 +210,8 @@ export function foregroundByTty(): Map<string, string[]> {
  * terminals of before (lft, 2026-11-17: the last write came six minutes before cmux went down).
  */
 export function ttyBySurface(): Map<string, string> {
-  const out = spawnSync('ps', ['-Eww', '-A', '-o', 'tty=,command='], { encoding: 'utf8' }).stdout ?? '';
+  const out =
+    spawnSync('ps', ['-Eww', '-A', '-o', 'tty=,command='], { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER }).stdout ?? '';
   const map = new Map<string, string>();
   for (const line of out.split('\n')) {
     const tty = /^\s*(\S+)/.exec(line)?.[1];

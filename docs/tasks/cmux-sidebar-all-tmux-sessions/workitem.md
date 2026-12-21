@@ -5,7 +5,7 @@ description: "Открывает вкладку cmux для каждой сес�
 status: in-progress
 session-type: other
 created: 2026-11-26
-last-updated: 2026-12-20
+last-updated: 2026-12-21
 relates-to: ["[[restore-after-any-crash/workitem|restore-after-any-crash]]", "[[focused-topic/workitem|focused-topic]]", "[[intercom-session-mode/workitem|intercom-session-mode]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -288,7 +288,29 @@ nas-info уже запускает наблюдателя из `~/.zshrc` вме
 
 **Status:** open
 
+### #7. Наблюдатель падает целиком, когда `ps` выдаёт больше 1 МиБ
+
+**Возникло в:** владелец, 2026-12-21, m3: окно наблюдателя (0.84.0) кончилось стеком `Error: spawnSync ps ENOBUFS` из
+`listProcesses` (`cli/src/ai.ts`), путь `watchedSessionsHere` ← `watch`; владелец перезапустил его в той же вкладке
+(pid 86684, 11:55 EST)
+**Описание:** `execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='])` шёл с лимитом node по умолчанию, 1 МиБ. В момент
+падения вывод был больше; в 11:58 — 213 КБ, 967 процессов: что раздуло его тогда, не видно (экран вкладки сессия в
+tmux прочитать не может — cmux пускает только свои процессы). Рядом — `ttyBySurface` (`cli/src/tabs.ts`,
+`ps -Eww -A`): 980 КБ в 11:58, у `spawnSync` при переполнении — молча обрезанный вывод, вкладки без терминала
+(`unknown`). И сам цикл `watch` (`cli/src/watch.ts`): любое исключение прохода кончало наблюдателя, пока человек не
+заметит. Правка: `PS_MAX_BUFFER` (64 МиБ) у трёх `ps -A`; проход с исключением — строка `✗ a pass failed — …` (раз на
+одинаковую ошибку подряд), следующий проход через 5 с. Тесты: поддельный `ps` на PATH с 2,4 МиБ — `listProcesses`,
+`ttyBySurface`, `foregroundByTty` читают всё; `local`, бросивший два прохода, — одна строка, вкладка на четвёртом
+проходе. Оба теста падают без правки (`spawnSync ps ENOBUFS`).
+
+**Status:** код и тесты — 2026-12-21; ждёт выпуска
+
 ## Next actions
+
+- [ ] Sidetrack #7: выпуск с `PS_MAX_BUFFER` и проходом, который переживает исключение; пакет на m3, потом на lft;
+      наблюдатели обеих машин перезапустить на новой версии (на m3 — pid 86684 на 0.84.0) — when: строка
+      `vdx publish patch` у владельца после моего `--dry-run`; check: `vdx --version` на обеих, `pgrep -lf 'vdx ai --watch'`
+      — новый pid после выпуска
 
 - [ ] Sidetrack #6: живой наблюдатель — pid и время начала; тест — `watch.json` с pid чужого живого процесса: `--watch`
       стартует, `--detach` открывает вкладку

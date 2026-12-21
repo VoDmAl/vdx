@@ -459,6 +459,22 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     expect(calls).toHaveLength(2);
   });
 
+  // m3, 2026-12-21: `ps` printed past node's 1 MiB, listProcesses threw ENOBUFS, and the watcher was gone.
+  it('a pass that throws: said once, the watch goes on, and the next pass that reads opens the tab', () => {
+    const { cmux, calls } = fakeCmux();
+    const said: string[] = [];
+    let pass = 0;
+    const local = () => {
+      if (pass++ < 2) throw new Error('spawnSync ps ENOBUFS');
+      return [session()];
+    };
+    expect(watch({ ...config, passes: 4 }, deps({ cmux, local, log: (l) => said.push(l) }))).toBe(0);
+    expect(said.filter((l) => l.includes('ENOBUFS'))).toEqual([
+      '  ✗ a pass failed — spawnSync ps ENOBUFS; the watch goes on, the next pass in 5 s',
+    ]);
+    expect(calls.filter((c) => c[0] === 'workspace' && c[1] === 'create')).toHaveLength(1);
+  });
+
   it('cmux that does not say which tab this is: exit 4, nothing opened', () => {
     const said: string[] = [];
     expect(watch(config, deps({ cmux: () => ({ status: 1, out: 'Error' }), log: (l) => said.push(l) }))).toBe(4);
