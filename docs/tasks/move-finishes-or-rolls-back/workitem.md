@@ -5,7 +5,7 @@ description: "Сбой mv, обрыв сигналом и доверие Claude 
 status: dormant
 session-type: prd-prep
 created: 2026-12-20
-last-updated: 2026-12-20
+last-updated: 2026-12-21
 relates-to: ["[[claude-memory-in-project/workitem|claude-memory-in-project]]", "[[clone-onto-shelf/workitem|clone-onto-shelf]]"]
 ---
 
@@ -171,11 +171,14 @@ relates-to: ["[[claude-memory-in-project/workitem|claude-memory-in-project]]", "
       на второй в `.claude.json` есть новый путь с доверием
 - [x] `vdx doctor --fix`: старый путь был доверен — запись переносится сама; окно доверия — только папкам, у которых он
       доверен не был
-- [ ] Выпуск (minor: новый `--resume`, новое поведение при сбое); m3, потом lft (`npm update -g --prefer-online`);
+- [x] Выпуск (minor: новый `--resume`, новое поведение при сбое); m3, потом lft (`npm update -g --prefer-online`);
       HANDOFF — строка CLI — when: владелец запустил `vdx publish minor` (строку даёт infra-hq); check:
-      `npm view @vodmal/vdx-cli version`
-- [ ] Outcome to infra-hq — `reply` на три письма: версия и что из пунктов сделано — when: выпуск; check:
-      `npm view @vodmal/vdx-cli version`
+      `npm view @vodmal/vdx-cli version` — 2026-12-21: 0.85.0 (`8d89521`, строку дала сессия vdx@m3 вместе с правкой
+      наблюдателя `0920aa9`); на m3 и lft 0.85.0, `vdx take --help` — `--resume`, у `vdx doctor` нет `⏸`
+- [x] Outcome to infra-hq — `reply` на три письма: версия и что из пунктов сделано — when: выпуск; check:
+      `npm view @vodmal/vdx-cli version` — 2026-12-21: `take-mv-fail-half-moved-outcome`,
+      `take-interrupted-paused-both-outcome` (с открытым: `shelve` клона на полке без `--resume`, ожидание Syncthing
+      после правки вживую не повторялось), `move-trust-every-machine-outcome`
 
 ## References
 
