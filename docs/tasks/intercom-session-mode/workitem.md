@@ -5,7 +5,7 @@ description: "Поднимает сессию проекта для писем i
 status: in-progress
 session-type: prd-work
 created: 2026-10-22
-last-updated: 2026-12-04
+last-updated: 2026-12-22
 ---
 
 # Почтовая сессия проекта: `vdx ai --intercom`
@@ -387,6 +387,27 @@ ai-dev-plugins: `intercom close` в такой сессии не обещает 
 **Implication:** CLI 0.63.0. Итог infra-hq (N, откуда, `@vdx_stays`) и ai-dev-plugins (код 5, строка, версия 0.63.0
 для `INTERCOM_VDX_MIN`, замершая сессия).
 
+### #14 / 2026-12-22 / Реплика человека в сессии, поднятой письмом или агентом, ставит `@vdx_stays` — по транскрипту, не по хуку промпта
+
+**Source:** both
+**Basis:** observed
+**Basis-detail:** Sidetrack #12 (письма infra-hq `intercom-session-owner-joined-no-stays`, t23b-program
+`hq-step-closes-itself` п. 2, echelon `step-launcher-address`); бриф штаба infra-hq — шаг 2 очереди vdx, 22.12. Живая
+проба 22.12 на m3 сборкой из дерева `22489b1` (тестовая папка, свой сервер tmux): после первого промпта шага и после
+побудки SendMessage (`turnOrigin: peer`) метки нет, после набранной реплики (`turnOrigin: human`) — `@vdx_stays 1`.
+**Context:** хук `UserPromptSubmit` срабатывает и на побудку SendMessage, и на уведомление задачи: по нему человека не
+отличить. Транскрипт отличает: `turnOrigin` реплики, а первый промпт старта не человеком `conversations.ts` уже
+исключает (`personAt`).
+**Why:** признак человека — его реплика (Sidetrack #12); клиент tmux есть у каждой сессии, которую показывает
+наблюдатель.
+**Decision:** `stayIfPersonWrote` (`cli/src/ai.ts`): у сессии с `@vdx_by` и без `@vdx_stays`, в чьём разговоре есть
+`personAt`, — `setStays`. Зовут его `keepState` (старт и resume — `--check`, конец хода — `--state` из хука `Stop`) и
+сам `--close` до проверки метки: шаг, где человек написал, не закрывается, даже если хук не успел. Плагин не меняется:
+его хук `Stop` уже зовёт `vdx ai --state`.
+**Implication:** метка встаёт концом хода человека, не его началом: побудка посреди этого хода ждёт в очереди
+Claude Code. Побудка, набранная `send-keys`, — `turnOrigin: human` и сошла бы за человека; побудки intercom и echelon
+идут SendMessage. Выйдет в CLI 0.86.0.
+
 ## Sidetracks
 
 ### #1. lft: диск данных заполнен, своп 10 ГБ
@@ -586,11 +607,15 @@ the wait») на старом поведении падают.
 t23b-program предлагает признак из транскрипта — ход человека после запуска (`turnOrigin: human`). Решает основная
 сессия. Итог — и t23b-program, и echelon: версия (hq-session-mode Sidetrack #7).
 
-**Status:** open
+**Status:** сделано в `22489b1` (DL #14), тесты красные без правки, живьём на m3 сборкой из дерева; итоги — с версией
+0.86.0.
 
 ## Next actions
-- [ ] Sidetrack #12: метка `@vdx_stays` по реплике человека в сессии intercom, поднятой письмом
-      (`session-state.sh prompt` → vdx); тест; итог infra-hq уже ушёл `reply` 2026-12-04, после выпуска — строка им с версией
+- [x] Sidetrack #12: метка `@vdx_stays` по реплике человека в сессии, поднятой письмом или агентом — `22489b1` (DL #14):
+      тесты — `--close` оставляет шаг, где человек написал, хук конца хода ставит метку, побудка и первый промпт — нет
+- [ ] Sidetrack #12: итог с версией — infra-hq строкой (их `reply` ушёл 2026-12-04), t23b-program на
+      `hq-step-closes-itself`, echelon на `step-launcher-address` — when: выпуск 0.86.0; check:
+      `npm view @vodmal/vdx-cli version`
 - [x] DL #13: предел и очередь сессий intercom — 2026-11-19: `cli/src/intercom-queue.ts`, проверка в `runAi`, очередь в
       `--close`; тесты падают без предела; справка, спека, CHANGELOG; скилл `vdx-ai` (плагин 0.15.13) — строка `⏸` не отказ
 - [x] Выпуск 0.63.0 и плагина 0.15.13 — 2026-11-19: коммит `24bb01c` (822 из 822 тестов), коммит выпуска `a795d8c`,

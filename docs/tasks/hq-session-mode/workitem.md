@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-20
+last-updated: 2026-12-22
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -259,6 +259,41 @@ tmux. Enter на 👑-строке списка в том же случае от
 «продолжить» ни в списке, ни в JSON. `command` в JSON не меняется (`--hq --conversation <id>`): с этой версии он ведёт
 в разговор при любом состоянии HQ. Лист echelon берёт команду как есть — правки у них не нужно.
 
+### #13 / 2026-12-22 / Отметки старта: `@vdx_by` через `vdx ai@`, `@vdx_by_session`, `@vdx_opening`; перезапуск в новый разговор ставит их заново
+
+**Source:** письма echelon и infra-hq (Sidetracks #7, #8), бриф штаба infra-hq — шаг 2 очереди vdx
+(`infra-hq/docs/tasks/backlog-skew-in-sheet/references/2026-12-22-vdx-step-2-brief.md`)
+**Basis:** observed
+**Basis-detail:** письма echelon `vdx-by-remote-start-and-opening-hash`, `vdx-by-respawn-branch`,
+`vdx-by-line-in-resume-stdout`, `step-launcher-address` и infra-hq `vdx-by-remote-start-live-1218`; код 0.85.0; живая
+проба 22.12 на m3 сборкой из дерева `22489b1` в тестовой папке `vdx-step2-probe-m3`, свой сервер tmux: старт из
+панели штаба дал `hq`, `probe-hq@m3-hq %0 m3` и хеш, совпавший с Python; ♻ человеком снял отметки, агентом — поставил;
+строку `--check` прочли регулярки echelon и vdx 0.85; resume агентом прочитан из одной записи `stdout`.
+**Context:** шаги штабов, поднятые с другой машины, вставали без 🤖 и висели после работы (18.12, Sidetrack #8 (а)).
+`@vdx_by` давал только вид, без адреса (Sidetrack #7); ♻ оставлял прежнюю отметку (8 (б)); строку старта у resume vdx
+не находил (8 (в)); echelon не мог отличить первый промпт от реплики (8 (г)).
+**Decision:**
+- Перенос — переменные `VDX_BY` и `VDX_BY_SESSION` в скрипте ssh `remoteAiArgs`; `startedBy` читает `VDX_BY` раньше
+  окружения; обе удаляются из `deps.env` до tmux, как прочие метки.
+- `@vdx_by_session` = `<сессия tmux> <панель> <машина>` — форма echelon; машина — метка профиля. Берётся из
+  `VDX_BY_SESSION` (если форма та) или из своей панели запускающего; вне tmux — пусто. Ставится при любом старте
+  агентом, штабом или письмом, не только при `--detach`.
+- `@vdx_opening` = sha256 (hex) текста `plan.opening.join(' ')`, пробельные — как `' '.join(text.split())` в Python
+  (с `\x1c–\x1f`, без BOM). Только новому разговору со стартом не человеком; человек — пусто.
+- Перезапуск открытой панели в новый разговор (♻, `--restart --new`) ставит отметки этого старта в обе стороны: старт
+  человека их снимает. Продолжение разговора их держит; сессия, перезапускающая себя, остаётся чьей была.
+- Строка `--check` — хвосты после скобки: `… (\`@vdx_by\` <кто>), not by the user; it ran in tmux session \`<сессия>\`
+  (pane %N) on <машина> (\`@vdx_by_session\`); its first prompt: opening sha256:<hex>.` — регулярки echelon и
+  `STARTED_BY_RE` прежних vdx читают её без правки (сверено на живой строке).
+- `conversations.ts` читает строку старта и из `stdout` записи `hook_success` `SessionStart` (JSON `additionalContext`
+  или текст).
+- Письмо infra-hq `focused-start-agent-step-same-tree`: фокус-старт человека при шаге агента или штаба в том же дереве
+  на другой машине спрашивает при любой теме (`.git` идёт Syncthing); на этой машине и при `--detach` — без вопроса.
+**Why:** шаг на другой машине штабы запускают каждый день; echelon по этим опциям решает, чьё слово, и закрывает шаг.
+**Implication:** echelon находит запустившую по `@vdx_by_session` (последние два слова — панель и машина), снимает
+одну реплику по `@vdx_opening`. Выйдет в CLI 0.86.0; удалённая сторона `vdx ai@` работает на установленном CLI —
+(а) живьём только после выпуска на обеих станциях.
+
 ## Sidetracks
 
 ### #3. Пробы в папке vdx оставили отметки у echelon
@@ -381,7 +416,9 @@ SendMessage, ждёт и продолжает; `vdx ai --close` — только
 Форму решает основная сессия, ответ echelon — итогом на `step-launcher-address`: версия и форма поля. П. 2
 t23b-program (не закрывать шаг, где пишет человек) — intercom-session-mode Sidetrack #12.
 
-**Status:** open
+**Status:** сделано в `22489b1` (DL #13): форма echelon, при любом старте не человеком. Письмо
+`hq-step-question-wait-owner-word` закрыто 22.12 без версии; итоги `step-launcher-address` и `hq-step-closes-itself` —
+с версией после выпуска.
 
 ### #8. `@vdx_by` теряется: старт на другой машине, перезапуск открытой панели, строка у resume; отпечаток промпта
 
@@ -406,7 +443,8 @@ t23b-program (не закрывать шаг, где пишет человек) 
 пусто. С ним echelon снимает ровно одну реплику, и отказ человеку из (б) исчезает.
 Одним выпуском с Sidetrack #7: те же функции и тот же старт.
 
-**Status:** open
+**Status:** сделано в `22489b1` (DL #13), тесты красные без правки; (б)–(г) проверены живьём на m3 сборкой из дерева,
+(а) — после выпуска 0.86.0 на обеих станциях; итоги echelon и infra-hq — с версией.
 
 ### #9. Сет v1.24.0 вышел 17.12, в CLI и зеркалах — v1.23.0
 
@@ -416,20 +454,27 @@ t23b-program (не закрывать шаг, где пишет человек) 
 `docs/specs/vdx-environment.example.yaml` — на v1.23.0; `bundled-set` зелёный, потому что сверяет их между собой, а не с
 последним тегом сета. На машины правило приходит из профиля, не из CLI: ждёт только порядок в репозитории.
 
-**Status:** open
+**Status:** сделано в `22489b1`: `DEFAULT_BASELINE`, `cli/rubric/vdx-rubric.yaml`, `mise.toml`, зеркала
+`docs/specs/` — v1.24.0; строка «Сет» в HANDOFF — 22.12 (в `main`, в CLI с 0.86.0).
 
 ## Next actions
 
-- [ ] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, `setPaneBy` перед `respawn`; тесты — удалённый старт из
-      оболочки агента ставит `@vdx_by` там, ♻ и `--restart --new` обновляют её в обе стороны; живьём — шаг с lft на m3 с 🤖
-- [ ] Sidetrack #8 (в), (г): строка `@vdx_by` у resume из `stdout`; `@vdx_opening` и хеш в строке `--check`; тесты — форма
-      живого resume, совпадение хеша с нормализацией echelon
+- [x] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, ♻ и `--restart --new` ставят её заново — `22489b1`,
+      тесты красные без правки; (б) живьём на m3 сборкой из дерева (DL #13)
+- [ ] Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3
+      `tmux display -p -t <панель шага> '#{@vdx_by} #{@vdx_by_session} #{@vdx_opening}'` — `agent <сессия> %N lft <hex>`
+- [x] Sidetrack #8 (в), (г): строка у resume из `stdout`, `@vdx_opening` и хеш в строке `--check` — `22489b1`; живьём на
+      m3: хеш совпал с Python, строку читают регулярки echelon и vdx 0.85
 - [ ] Sidetrack #8: итог echelon (`vdx-by-remote-start-and-opening-hash`, `vdx-by-respawn-branch`,
       `vdx-by-line-in-resume-stdout`: имена опций, вид строки, версия) и infra-hq (`vdx-by-remote-start-live-1218`: версия)
       — when: выпуск; check: `npm view @vodmal/vdx-cli version`
-- [ ] Sidetrack #9: сет v1.24.0 — `DEFAULT_BASELINE`, копия рубрики, манифест vdx, зеркала `docs/specs/`; строка «Сет» в
-      HANDOFF; уедет ближайшим выпуском CLI
-- [ ] Sidetrack #7: `@vdx_by_session` при `--detach` из оболочки агента; тест; выпуск; итог echelon на
+- [x] Sidetrack #9: сет v1.24.0 — `DEFAULT_BASELINE`, копия рубрики, манифест vdx, зеркала `docs/specs/` — `22489b1`
+- [x] Sidetrack #9: строка «Сет» в HANDOFF — 22.12: `@v1.24.0` в `main`, в CLI с 0.86.0
+- [ ] DL #13, письмо infra-hq `focused-start-agent-step-same-tree`: итог `reply` с версией; живьём — при шаге агента на
+      lft фокус-старт человека на m3 в том же дереве спрашивает при любой теме — when: 0.86.0 на обеих станциях; check:
+      `npm view @vodmal/vdx-cli version`, потом `vdx ai '<дерево>' --focused "<другая тема>" --dry-run` на m3
+- [x] Sidetrack #7: `@vdx_by_session` при старте не человеком — `22489b1`, тест красный без правки
+- [ ] Sidetrack #7: выпуск; итог echelon на
       `step-launcher-address` (версия и форма поля) и t23b-program на `hq-step-closes-itself` (п. 1 — у echelon,
       п. 2 — версия Sidetrack #12 intercom-session-mode)
 
