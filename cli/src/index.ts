@@ -197,8 +197,9 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
   --close [--waiting <n>]
                 inside the intercom session, or a focused one (0.56): it ends
                 itself — its pane closes 2 s later; one you started or attached to
-                from a terminal stays, and only the mark changes. A focused step
-                an HQ started with --detach closes once its step is done.
+                from a terminal, or wrote in (0.86), stays, and only the mark
+                changes. A focused step an HQ started with --detach closes once
+                its step is done.
                 --waiting <n>: n questions to you still unanswered; the
                 project's other tmux sessions here get @vdx_waiting = n (without
                 it the mark is cleared). Anywhere else: refused, nothing closed

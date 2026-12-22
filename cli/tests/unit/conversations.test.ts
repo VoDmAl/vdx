@@ -7,6 +7,7 @@ import {
   bashCallLine,
   queuedLine,
   turnLine,
+  resumeHookLine,
   bashLine,
   commandLine,
   compactLine,
@@ -474,6 +475,30 @@ describe("readConversation: the person's last turn and who spoke last", () => {
     const joined = read([byHq, turnLine('Задача от HQ-сессии', t1), replyLine('сделано'), turnLine('а ещё вот', t2)]);
     expect(joined.personAt?.toISOString()).toBe(t2);
     expect(joined.lastBy).toBe('person');
+  });
+
+  // echelon `vdx-by-line-in-resume-stdout`: `92a14df1`, restarted by an agent — its brief, typed 16 s after the resume,
+  // went as the person's last word.
+  it("a resume an agent made, its line only in the hook's stdout: the brief typed after it is not the person's", () => {
+    const byAgent = `${machineLine('lft')}; …\n${STARTED_BY_LINE_PREFIX} an agent (\`@vdx_by\` agent), not by the user.`;
+    const lines = [
+      startedOn('lft'),
+      turnLine('go', t1),
+      replyLine('done'),
+      resumeHookLine(byAgent),
+      turnLine('Бриф после перезапуска', t2),
+    ];
+    const c = read(lines);
+    expect(c.by).toBe('agent');
+    expect(c.personAt?.toISOString()).toBe(t1);
+    expect(c.lastBy).toBe('session');
+    // The resume of the person's own start says nothing of an agent: their word after it is theirs.
+    const own = read([...lines.slice(0, 3), resumeHookLine(machineLine('lft')), turnLine('и ещё', t2)]);
+    expect(own.by).toBeNull();
+    expect(own.personAt?.toISOString()).toBe(t2);
+    // A hook's plain text in stdout reads the same.
+    const plain = read([...lines.slice(0, 3), resumeHookLine(byAgent, false), turnLine('Бриф', t2)]);
+    expect(plain.by).toBe('agent');
   });
 
   it("a compaction's summary is not the person's; a transcript from before the marks — its last typed prompt", () => {

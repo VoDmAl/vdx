@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import YAML from 'js-yaml';
 import { evalPredicate } from './evaluator.ts';
 import { GIT_HOOK_EVENTS } from './hooks.ts';
@@ -1270,23 +1271,94 @@ function setPaneTopic(tmux: Tmux, paneId: string, topic: string | null): boolean
  */
 const BY_OPTION = '@vdx_by';
 type StartedBy = 'hq' | 'letter' | 'agent';
+/**
+ * Where the start came from, beside `@vdx_by`: `<tmux session> <pane id> <machine>` of the agent whose shell ran it —
+ * the session a step asks its questions (hq-session-mode Sidetrack #7; echelon `step-launcher-address`). The tmux name
+ * outlives `/clear` and `--restart`, and finds the session in ListAgents. The last two words are the pane and the
+ * machine: a session's name may hold spaces. Empty — the person's start, or a shell outside tmux.
+ */
+const BY_SESSION_OPTION = '@vdx_by_session';
+/**
+ * sha256 (hex) of the first prompt a start an agent made sent (Sidetrack #8 (г)): echelon takes off exactly the turn
+ * whose text matches, and the person's own first turn is theirs. Empty — the person's start, or no prompt went.
+ */
+const OPENING_OPTION = '@vdx_opening';
+/**
+ * Set by `vdx ai@<host>` for the vdx it starts there: who started it, and from where — the shell ssh gives that vdx
+ * has neither (Sidetrack #8 (а); 18.12, two steps of mediko-hq from lft on m3 without 🤖, left open after their work).
+ */
+const BY_ENV_VAR = 'VDX_BY';
+const BY_SESSION_ENV_VAR = 'VDX_BY_SESSION';
 
-/** Read from the shell vdx runs in, before a start drops the mode marks of that shell from what it passes on. */
+/** Who started a pane's agent and from where, as a start puts it on the pane. */
+interface StartMark {
+  by: StartedBy | null;
+  from: string | null;
+}
+
+function isStartedBy(v: string | undefined | null): v is StartedBy {
+  return v === 'hq' || v === 'letter' || v === 'agent';
+}
+
+/**
+ * Read from the shell vdx runs in, before a start drops the mode marks of that shell from what it passes on. The
+ * mark `vdx ai@<host>` brought from the machine it was typed on comes first: there it was read from that shell.
+ */
 function startedBy(opts: AiOptions, env: NodeJS.ProcessEnv): StartedBy | null {
+  const brought = env[BY_ENV_VAR]?.trim();
+  if (isStartedBy(brought)) return brought;
   if (opts.intercom && opts.detach) return 'letter';
   if (env[HQ_ENV_VAR] === '1') return 'hq';
   if (env['CLAUDECODE'] === '1') return 'agent';
   return null;
 }
 
-/** Set it empty rather than unset for the person's start: an unset pane option shows the session's. */
-function setPaneBy(tmux: Tmux, paneId: string, by: StartedBy | null): void {
-  tmux.tryRun(['set-option', '-p', '-t', paneId, BY_OPTION, by ?? '']);
+/** `<session> <pane> <machine>` of the tmux pane this process runs in; null — none, or the person's start. */
+function startedFrom(by: StartedBy | null, deps: AiDeps): string | null {
+  if (by === null) return null;
+  const brought = deps.env[BY_SESSION_ENV_VAR]?.replace(/\s+/g, ' ').trim();
+  if (brought !== undefined) return /^\S.* %\d+ [A-Za-z0-9][A-Za-z0-9._-]*$/.test(brought) ? brought : null;
+  const pane = ownPane(deps.env);
+  const session = pane ? ownSession(deps.tmux, deps.env) : null;
+  return pane && session ? `${session} ${pane} ${hostLabel(deps.env)}` : null;
+}
+
+/** What a start made by `by` reads from this shell, before the shell's marks go. */
+function startMark(opts: AiOptions, deps: AiDeps): StartMark {
+  const by = startedBy(opts, deps.env);
+  return { by, from: startedFrom(by, deps) };
+}
+
+/**
+ * The text the opening's fingerprint is taken over: whitespace at the ends off, each run inside one space — as
+ * Python's `' '.join(text.split())`, whose whitespace this class is (with its separators \x1c–\x1f, and without
+ * the BOM JavaScript's `\s` and `trim` count), so echelon gets the same hash.
+ */
+// eslint-disable-next-line no-control-regex -- Python's str.split() takes \x1c–\x1f for whitespace
+const OPENING_SPACE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
+
+export function openingHash(opening: readonly string[]): string | null {
+  const text = opening.join(' ').replace(OPENING_SPACE, ' ').replace(/^ | $/g, '');
+  return text ? createHash('sha256').update(text, 'utf8').digest('hex') : null;
+}
+
+/**
+ * The start's marks on the pane: who, from where, and the fingerprint of the first prompt it sent. Set empty
+ * rather than unset for the person's start: an unset pane option shows the session's.
+ */
+function setPaneStart(tmux: Tmux, paneId: string, mark: StartMark, opening: string | null): void {
+  tmux.tryRun(['set-option', '-p', '-t', paneId, BY_OPTION, mark.by ?? '']);
+  tmux.tryRun(['set-option', '-p', '-t', paneId, BY_SESSION_OPTION, (mark.by && mark.from) || '']);
+  tmux.tryRun(['set-option', '-p', '-t', paneId, OPENING_OPTION, (mark.by && opening) || '']);
+}
+
+function paneOption(tmux: Tmux, paneId: string, option: string): string {
+  return (paneId ? tmux.tryRun(['display-message', '-p', '-t', paneId, `#{${option}}`])?.trim() : '') ?? '';
 }
 
 function paneBy(tmux: Tmux, paneId: string): StartedBy | null {
-  const v = paneId ? tmux.tryRun(['display-message', '-p', '-t', paneId, `#{${BY_OPTION}}`])?.trim() : null;
-  return v === 'hq' || v === 'letter' || v === 'agent' ? v : null;
+  const v = paneOption(tmux, paneId, BY_OPTION);
+  return isStartedBy(v) ? v : null;
 }
 
 /** Is this a session the person started or attached to: `--close` leaves it open. */
@@ -2242,7 +2314,8 @@ function remoteFlags(opts: AiOptions): string[] {
  * tmux there. The path goes first: an older vdx hands the token after a flag it
  * does not know to that flag. A different vdx version there is named, not fatal.
  * `from` — the machine the person sits at, so the vdx there speaks from it; an
- * older vdx leaves the variable alone.
+ * older vdx leaves the variable alone. `start` — who started this vdx and from where:
+ * the shell ssh gives the vdx there has neither (hq-session-mode Sidetrack #8 (а)).
  */
 export function remoteAiArgs(input: {
   host: string;
@@ -2254,6 +2327,7 @@ export function remoteAiArgs(input: {
   tty: boolean;
   /** Under cmux: the mark the vdx there puts on the focused session it attaches to (cmux.ts). */
   cmuxToken?: string | null;
+  start?: StartMark;
 }): string[] {
   const { host, opts, version } = input;
   const flags = remoteFlags(opts);
@@ -2267,6 +2341,8 @@ export function remoteAiArgs(input: {
     `[ "$v" = ${v} ] || echo "note: vdx on ${host} is $v, here "${v} >&2; ` +
     `export ${SEAT_ENV_VAR}=${shellQuote(input.from)}; ` +
     (input.cmuxToken ? `export ${CMUX_TOKEN_ENV_VAR}=${shellQuote(input.cmuxToken)}; ` : '') +
+    (input.start?.by ? `export ${BY_ENV_VAR}=${input.start.by}; ` : '') +
+    (input.start?.by && input.start.from ? `export ${BY_SESSION_ENV_VAR}=${shellQuote(input.start.from)}; ` : '') +
     `exec vdx ai ${[remotePathWord(input.projectPath, input.home), ...flags].join(' ')}`;
   return [input.tty ? '-t' : '-T', host, script];
 }
@@ -2445,7 +2521,10 @@ function awaitMachine(host: string, deps: AiDeps): void {
   }
 }
 
-/** `from` — where the person sits; a vdx that `vdx ai@<host>` started passes its own on. */
+/**
+ * `from` — where the person sits; a vdx that `vdx ai@<host>` started passes its own on. `start` — who started this
+ * vdx: a start read it before the marks of its shell went.
+ */
 export function runAiRemote(
   opts: AiOptions,
   host: string,
@@ -2453,6 +2532,7 @@ export function runAiRemote(
   from: string = seatLabel(deps.env),
   /** `--tab`: the mark the tab's session there carries, from the tab's record. */
   tabToken?: string,
+  start: StartMark = startMark(opts, deps),
 ): number {
   const projectPath = resolveProjectRoot(opts.path) ?? path.resolve(opts.path);
   const tty = deps.interactive && !opts.detach && !opts.dryRun;
@@ -2468,6 +2548,7 @@ export function runAiRemote(
     opts,
     tty,
     cmuxToken: token,
+    start,
   });
   deps.log(`→ ${host}: vdx ai ${[shellQuote(projectPath), ...remoteFlags(opts)].join(' ')}`);
   const watch = token ? watchTopic(deps.env, { host, token }, deps.home) : null;
@@ -2666,9 +2747,27 @@ function keepState(
     deps.tmux.tryRun(
       state ? ['set-option', '-t', pane, STATE_OPTION, state] : ['set-option', '-u', '-t', pane, STATE_OPTION],
     );
+    if (c) stayIfPersonWrote(deps, pane, c);
   } catch {
     // no option: the sidebar shows what it showed before
   }
+}
+
+/**
+ * A session a letter or an agent started (`@vdx_by`), where the person has said something since: it is theirs now,
+ * and `--close` leaves it open, as one they started (intercom-session-mode Sidetrack #12; t23b-program
+ * `hq-step-closes-itself`, п. 2). Their word is a turn the harness marks `human`, past the start's own first prompt
+ * (conversations.ts `personAt`): a wake from another session is `peer`, a task's notice `task_notification`. A
+ * terminal on it is no sign — the watcher of cmux tabs gives one to every session nobody shows. Run at a session's
+ * start and at each turn's end (the plugin's Stop hook, `vdx ai --state`), and by `--close` itself: its own turn may
+ * be the one the person started.
+ */
+function stayIfPersonWrote(deps: AiDeps, pane: string, c: Conversation): boolean {
+  if (!c.personAt || paneBy(deps.tmux, pane) === null) return false;
+  const session = paneOption(deps.tmux, pane, 'session_name');
+  if (!session || sessionStays(deps.tmux, session)) return false;
+  setStays(deps, session);
+  return true;
 }
 
 /** The agent's own tmux pane, as the hook's environment names it; null — not in tmux. */
@@ -2886,6 +2985,19 @@ function conversationContext(
     if (fact?.hq || fact?.mail) return [];
     if (!plan.focused) return plan.resumeArgs.length === 0 ? [] : [{ m, l, alike: '' }];
     const about = fact?.topic ?? fact?.title ?? '';
+    // A step an agent runs there, on any topic: `.git` goes between the machines by Syncthing, and what two sessions
+    // commit in the same minutes may not meet (infra-hq `focused-start-agent-step-same-tree`, 17.12: the person's
+    // focused session on lft a half-minute after an HQ's step on m3, and nothing said).
+    if (fact?.by === 'hq' || fact?.by === 'agent')
+      return [
+        {
+          m,
+          l,
+          alike:
+            `, a step an agent started${about ? ` — «${clip(about, 60)}»` : ''}; .git goes between the machines by ` +
+            `Syncthing, and commits two sessions make at once may not meet`,
+        },
+      ];
     const words = sharedTopicWords(topic, about);
     return words.length ? [{ m, l, alike: `, on «${clip(about, 60)}» (alike: ${words.join(', ')})` }] : [];
   });
@@ -4325,11 +4437,20 @@ export function runAiCheck(
   // The conversation is known by this line as started by an agent (conversations.ts): the list marks it 🤖.
   const byPane = own ? paneOfAgent(deps.tmux, procs, own.pid) : undefined;
   const by = byPane ? paneBy(deps.tmux, byPane.paneId) : null;
-  if (by)
+  if (by && byPane) {
+    // After the parenthesis, so a reader of `(`@vdx_by` <who>)` — a vdx before this, echelon — reads it as it did.
+    const from = paneOption(deps.tmux, byPane.paneId, BY_SESSION_OPTION).match(/^(.+) (%\d+) (\S+)$/);
+    const opening = paneOption(deps.tmux, byPane.paneId, OPENING_OPTION);
     lines.push(
       `${STARTED_BY_LINE_PREFIX} ${by === 'hq' ? "the project's HQ session" : by === 'letter' ? 'a letter, as its intercom session' : 'an agent'} ` +
-        `(\`${BY_OPTION}\` ${by}), not by the user.`,
+        `(\`${BY_OPTION}\` ${by}), not by the user` +
+        (from
+          ? `; it ran in tmux session \`${from[1]}\` (pane ${from[2]}) on ${from[3]} (\`${BY_SESSION_OPTION}\`)`
+          : '') +
+        (/^[0-9a-f]{64}$/.test(opening) ? `; its first prompt: opening sha256:${opening}` : '') +
+        '.',
     );
+  }
   // The conversation is known by this line as an HQ session's (conversations.ts): keep its opening.
   if (hq)
     lines.push(
@@ -4530,11 +4651,17 @@ export function runAiClose(pathArg: string, waiting: number, deps: AiDeps, selfP
         ? `✓ ${waiting} waiting for the user — shown on ${others.join(', ')}`
         : `note: ${waiting} waiting for the user, and no other session of this project here to show it`,
     );
-  if (sessionStays(tmux, pane.session)) {
+  // The person may have written in it since its last turn ended, this turn too: read before it goes.
+  const id = liveConversationId(deps.env, deps.home, own.pid);
+  const c = id ? conversationById({ env: deps.env, home: deps.home, projectRoot, id }) : null;
+  const wrote = c ? stayIfPersonWrote(deps, pane.paneId, c) : false;
+  if (wrote || sessionStays(tmux, pane.session)) {
     log(
-      kind === 'intercom session'
-        ? `✓ ${pane.session} ${pane.paneId}: the user started this intercom session — it stays and waits for a wake`
-        : `✓ ${pane.session} ${pane.paneId}: the user started or joined this focused session — it stays open`,
+      wrote
+        ? `✓ ${pane.session} ${pane.paneId}: the user wrote in this ${kind} — it is theirs now and stays open`
+        : kind === 'intercom session'
+          ? `✓ ${pane.session} ${pane.paneId}: the user started this intercom session — it stays and waits for a wake`
+          : `✓ ${pane.session} ${pane.paneId}: the user started or joined this focused session — it stays open`,
     );
     return EXIT_OK;
   }
@@ -5717,13 +5844,16 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   // marks below go: VDX_FOCUSED here is the agent's.
   const changed = changeTopic(opts, plan, deps, selfPid);
   if (changed !== null) return changed;
-  const by = startedBy(opts, deps.env);
+  const start = startMark(opts, deps);
   // The agent started here runs on this machine: it does not inherit where the person sat,
-  // and its mode is this start's flag, not the shell vdx runs in.
+  // and its mode is this start's flag, not the shell vdx runs in. Nor who started this vdx: a tmux
+  // server it starts would hand that to every pane after.
   delete deps.env[SEAT_ENV_VAR];
   delete deps.env[FOCUSED_ENV_VAR];
   delete deps.env[INTERCOM_ENV_VAR];
   delete deps.env[HQ_ENV_VAR];
+  delete deps.env[BY_ENV_VAR];
+  delete deps.env[BY_SESSION_ENV_VAR];
   const handedPane = deps.env[RESTART_PANE_ENV_VAR] ?? null;
   delete deps.env[RESTART_PANE_ENV_VAR];
   // Under `vdx ai@<host>` the person is not here: this machine goes by its name.
@@ -5843,6 +5973,8 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
         chosen.at.machine,
         deps,
         plan.seat,
+        undefined,
+        start,
       );
     } else if (chosen.topic) {
       topicAnswered = true;
@@ -5977,7 +6109,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
         for (const l of outcome.lines) log(l);
         return sameMachine(outcome.host, plan.host)
           ? attachSession(outcome.session, opts, deps)
-          : runAiRemote({ ...opts, attach: outcome.session }, outcome.host, deps, plan.seat);
+          : runAiRemote({ ...opts, attach: outcome.session }, outcome.host, deps, plan.seat, undefined, start);
       case 'abort':
         for (const l of outcome.lines) log(l);
         return EXIT_LAUNCH_FAILED;
@@ -5988,6 +6120,8 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
           outcome.host,
           deps,
           plan.seat,
+          undefined,
+          start,
         );
       case 'attach': {
         for (const l of outcome.lines) log(l);
@@ -6285,7 +6419,15 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
         return EXIT_LAUNCH_FAILED;
       }
     }
-    if (reachable) return runAiRemote({ ...opts, ...as, path: projectRoot, conversation: id }, host, deps, plan.seat);
+    if (reachable)
+      return runAiRemote(
+        { ...opts, ...as, path: projectRoot, conversation: id },
+        host,
+        deps,
+        plan.seat,
+        undefined,
+        start,
+      );
     log(`✗ ${host} does not answer over ssh — its conversation ${id.slice(0, 8)} cannot be continued there`);
     askHere = { id, why: `If it still runs on ${host}, both machines will write to it` };
   }
@@ -6539,10 +6681,16 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     startQueued(deps, limit - busy.length - 1, null);
   }
 
+  // The fingerprint of the first prompt this start sends: only a new conversation gets one (launchArgs).
+  const opening = plan.resumeArgs.length === 0 ? openingHash(plan.opening) : null;
   if (current) {
     const line = agentLine(plan, [...plan.args, ...plan.resumeArgs]);
     log(`↻ ${current.pane.session} ${current.pane.paneId}: restarting — ${line}`);
     setPaneTopic(tmux, current.pane.paneId, topic?.text ?? null);
+    // A new conversation in the pane is this start's, either way: an agent's brief in the person's empty session (♻),
+    // the person's start in a step's pane (Sidetrack #8 (б)). A conversation that goes on keeps who began it, and a
+    // session restarting itself — from its own shell, or a `!` line of the person's there — stays whose it was.
+    if (plan.resumeArgs.length === 0 && current !== self) setPaneStart(tmux, current.pane.paneId, start, opening);
     markSessionStays(current.pane.session, opts, deps);
     markAttaching(current.pane.session, opts, deps, plan.seat);
     topicSaid();
@@ -6601,7 +6749,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   // A window in a session that was there: its pane is set even with no topic, so a topic the session
   // kept from a vdx before 0.59 does not show through.
   if (paneId && (topic?.text || reuse)) setPaneTopic(tmux, paneId, topic?.text ?? null);
-  if (paneId) setPaneBy(tmux, paneId, by);
+  if (paneId) setPaneStart(tmux, paneId, start, opening);
   markSessionStays(session, opts, deps);
   markAttaching(session, opts, deps, plan.seat);
   log(`▶ ${session}${reuse && !other ? ' (new window)' : ''}: ${line}`);

@@ -240,6 +240,32 @@ function closeRun(entry: unknown): boolean {
 const COMMAND_RE = /<command-name>\/?([^<\s]+)<\/command-name>/;
 
 /**
+ * The texts of a session-start hook's record: `hook_additional_context` holds them as they are; at a resume the
+ * harness may write them only in the `stdout` of `hook_success`, a hook's JSON (`hookSpecificOutput.additionalContext`)
+ * or its plain text (echelon `vdx-by-line-in-resume-stdout`: `92a14df1`, 03.12 — a brief typed after a resume went as
+ * the person's word). Anything else — none.
+ */
+function startHookTexts(entry: unknown): string[] {
+  const kind = at(entry, 'attachment', 'type');
+  if (kind === 'hook_additional_context') {
+    const content = at(entry, 'attachment', 'content');
+    return (Array.isArray(content) ? (content as unknown[]) : [content]).filter(
+      (p): p is string => typeof p === 'string',
+    );
+  }
+  if (kind !== 'hook_success' || at(entry, 'attachment', 'hookEvent') !== 'SessionStart') return [];
+  const out = str(at(entry, 'attachment', 'stdout'))?.trim();
+  if (!out) return [];
+  if (!out.startsWith('{')) return [out];
+  try {
+    const context = str(at(JSON.parse(out) as unknown, 'hookSpecificOutput', 'additionalContext'));
+    return context ? [context] : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Read one transcript; null when nobody ever wrote in it — there is nothing to continue.
  * `wrapSkills` — the skills that end a conversation (`session.wrap_skills`), run by the agent
  * or typed as a command.
@@ -279,7 +305,8 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
     n++;
     // Cheap filters first: transcripts run to megabytes, and only these lines matter.
     const isHook =
-      line.includes('"hook_additional_context"') &&
+      (line.includes('"hook_additional_context"') ||
+        (line.includes('"hook_success"') && line.includes('SessionStart'))) &&
       (line.includes(MACHINE_LINE_PREFIX) || line.includes(TOPIC_LINE_PREFIX));
     const isTitle = line.includes('"ai-title"') || line.includes('"last-prompt"');
     const isUser = line.includes('"type":"user"');
@@ -342,10 +369,8 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
       if ((skill && wraps.has(skill)) || closeRun(entry)) wrapAt = n;
     } else if (type === 'ai-title' && title !== undefined) aiTitle = title;
     else if (type === 'last-prompt' && prompt !== undefined) lastPrompt = prompt;
-    else if (type === 'attachment' && at(entry, 'attachment', 'type') === 'hook_additional_context') {
-      const content = at(entry, 'attachment', 'content');
-      for (const part of Array.isArray(content) ? (content as unknown[]) : [content]) {
-        if (typeof part !== 'string') continue;
+    else if (type === 'attachment') {
+      for (const part of startHookTexts(entry)) {
         const label = part.match(MACHINE_LINE_RE)?.[1];
         if (label && LABEL_RE.test(label)) {
           machine = label;

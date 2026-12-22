@@ -14,7 +14,7 @@ schema_version: "0.1"
 
 metadata:
   name: vdx-environment-vodmal
-  version: "1.23.0"
+  version: "1.24.0"
   owner: vodmal
   description: "How vodmal runs an agent in a project"
 
@@ -33,7 +33,7 @@ agent:
   hq_args: ["/echelon:whatsup"]
   when:
     # The HQ session runs for days and sees little input: an hour without a turn
-    # and its whole context, 0.3-0.9M tokens, goes into the prompt cache again.
+    # and its whole context, up to 0.6M tokens, goes into the prompt cache again.
     # Claude Code compacts a conversation while idle, before the cache expires;
     # the owner has that off for every session (idleCompaction: false in
     # ~/.claude/settings.json) and on for the HQ alone, from 350k tokens: the
@@ -41,12 +41,26 @@ agent:
     # HQ session (session: hq, vdx 0.67+; an older vdx would give it to every
     # session). First in the list: the channel flag below takes a list of
     # values. Asked by the owner 2026-11-21 (vdx hq-session-mode, DL #11).
+    #
+    # The auto-compact window is 600K, for Opus 5.5 alone. Since Claude Code
+    # 2.1.334 "auto" compacts most 1M models near 400K, and the window comes
+    # from the server per model, so it can change without a release; the HQs on
+    # m3 compacted at ~367k from 12-03, which left idle compaction the band
+    # 350-367k. At 600K auto-compact comes near 567k: the band is 350-567k.
+    # Per model (modelSettings), not the top-level autoCompactWindow: a new
+    # model in the HQ goes back to "auto" and to what Claude Code tunes for it,
+    # and then this window and the 350k threshold are looked at again. The key
+    # is the canonical name; Claude Code matches its dated and [1m] spellings
+    # to it too. On 2.1.337 `claude -p /autocompact --settings '<these>'` says
+    # "600k tokens (from settings)" for Opus 5.5, with and without [1m], and
+    # "auto" for Sonnet 5.5. A running HQ takes it on its next start. The
+    # owner's word 2026-12-17 (infra-hq hq-compact-window).
     - id: hq-idle-compaction
-      description: "HQ session of an echelon consumer: Claude Code compacts it while idle, from 350k tokens"
+      description: "HQ session of an echelon consumer: auto-compact window 600K for Opus 5.5, compacted while idle from 350k tokens"
       if:
         has_file: {path: signals/sources.yaml}
       session: hq
-      args: [--settings, '{"idleCompaction":true,"env":{"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS":"350000"}}']
+      args: [--settings, '{"idleCompaction":true,"env":{"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS":"350000"},"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":600000}}}']
     # The vercel plugin is on in ~/.claude/settings.json and brings about 40
     # skills, near 15 KB, into the start of every session. Off everywhere but a
     # Vercel project: vercel.json or .vercel at its root, or apps/web/vercel.json

@@ -60,6 +60,7 @@ import {
   tmuxShellCommand,
   unreadableFolders,
   sharedTopicWords,
+  openingHash,
 } from '../../src/ai.ts';
 import type { ProjectHq } from '../../src/hq.ts';
 import {
@@ -95,7 +96,9 @@ const tmpDir = (prefix: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.t
 
 // Run from a focused or an HQ session, the tests carry its VDX_FOCUSED=1 or VDX_HQ=1 into the
 // agents and tmux servers they start, and a plain start reads as one of those.
-const runnerModes = ['VDX_FOCUSED', 'VDX_HQ'].map((name) => [name, process.env[name]] as const);
+const runnerModes = ['VDX_FOCUSED', 'VDX_HQ', 'VDX_BY', 'VDX_BY_SESSION'].map(
+  (name) => [name, process.env[name]] as const,
+);
 beforeAll(() => {
   for (const [name] of runnerModes) delete process.env[name];
 });
@@ -224,6 +227,25 @@ describe.skipIf(process.getuid?.() === 0)('guarded folders (macOS)', () => {
 });
 
 // The likeness of two topics: the words they share, by the start of the word (Sidetrack #19).
+// hq-session-mode Sidetrack #8 (г): echelon takes the hash over the text as Python's `' '.join(text.split())` — the
+// expected values are Python's own (3.14, 2026-12-22).
+describe("openingHash: the fingerprint of a start's first prompt", () => {
+  it('is sha256 over the text with its whitespace as Python splits it', () => {
+    expect(openingHash(['Brief: do it'])).toBe('7f6bd92aef3dce3fd4b4a83051931a6c1b7887a71fe0a554bdc8eac4c1f20aa3');
+    expect(openingHash(['  Brief:\n\n do\tit '])).toBe(openingHash(['Brief: do it']));
+    expect(openingHash(['\u3000 Бриф:\n\n\tшаг\u00a02\x1c\u2028 итог\u2009— письмом \ufeffконец \r\n'])).toBe(
+      '944b45866f22d23af6926c791fad78582c74333531aaff44944192a12693804f',
+    );
+    // A BOM at the edge is no whitespace to Python: it stays, though JavaScript's trim would take it.
+    expect(openingHash(['\ufeff Brief \n'])).toBe('1bef48b1554f420baddec2076f810ad9074723f33f84b3e5ac027bf084fc5d6d');
+  });
+
+  it('none for no prompt', () => {
+    expect(openingHash([])).toBeNull();
+    expect(openingHash([' \n '])).toBeNull();
+  });
+});
+
 describe('sharedTopicWords', () => {
   it('words of three letters and more, by their first five: «письмо» meets «письма»', () => {
     expect(sharedTopicWords('письмо echelon', 'Письма в ящике vdx')).toEqual(['письма']);
@@ -2949,7 +2971,7 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
     logs = [];
     expect(runAiCheck(root, inside(step.proc.pid), 9_999_991)).toBe(EXIT_OK);
     expect(logs.join('')).toContain(
-      `${STARTED_BY_LINE_PREFIX} the project's HQ session (\`@vdx_by\` hq), not by the user.`,
+      `${STARTED_BY_LINE_PREFIX} the project's HQ session (\`@vdx_by\` hq), not by the user; its first prompt: opening sha256:`,
     );
 
     before = agents().map((a) => a.pane.paneId);
@@ -3359,6 +3381,204 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
     expect(logs.join('\n')).toContain('the user started or joined this focused session — it stays open');
     sleepSync(3_000);
     expect(agents().map((a) => a.proc.pid)).toEqual([own.proc.pid]);
+  }, 60_000);
+
+  // hq-session-mode Sidetracks #7, #8 (а), (г): who started the step, from which session, and the fingerprint of the
+  // first prompt it sent — read from the shell here, or brought by `vdx ai@<host>` from the machine it was typed on.
+  it('the start marks its pane: @vdx_by, @vdx_by_session, @vdx_opening — and the check line names them', () => {
+    writeProfile(['--base'], true);
+    killServer(tmux);
+    const agents = () => findAgentPanes(tmux.panes(), listProcesses(), root, 'fake-agent');
+    const opt = (paneId: string, o: string) =>
+      tmux.tryRun(['display-message', '-p', '-t', paneId, `#{${o}}`])?.trim() ?? '';
+    const newest = (before: string[]) => agents().find((a) => !before.includes(a.pane.paneId))!;
+    const inside = (pid: number): AiDeps => ({
+      ...deps(),
+      env: { ...deps().env, VDX_FOCUSED: '1' },
+      processes: () => [...listProcesses(), { pid: 9_999_991, ppid: pid, args: 'node vdx ai' }],
+      lag: () => null,
+    });
+    // The HQ session's pane on this server: the shell an HQ starts its step from.
+    const hqPane = tmux.newSession('space-hq@testhost-hq', root, 'sleep 600');
+    const server = tmux.run(['display-message', '-p', '-t', hqPane, '#{pid}']).trim();
+    const fromHq: AiDeps = {
+      ...deps(),
+      env: { ...deps().env, VDX_HQ: '1', CLAUDECODE: '1', TMUX: `/tmp/sock,${server},0`, TMUX_PANE: hqPane },
+    };
+
+    let before = agents().map((a) => a.pane.paneId);
+    expect(
+      runAi(
+        { ...opts, path: root, focused: true, topic: 'step', detach: true, prompt: '  Brief:\n\n do\tit ' },
+        fromHq,
+      ),
+    ).toBe(EXIT_OK);
+    const step = newest(before);
+    expect(opt(step.pane.paneId, '@vdx_by')).toBe('hq');
+    expect(opt(step.pane.paneId, '@vdx_by_session')).toBe(`space-hq@testhost-hq ${hqPane} testhost`);
+    expect(opt(step.pane.paneId, '@vdx_opening')).toBe(openingHash(['Brief: do it']));
+    logs = [];
+    expect(runAiCheck(root, inside(step.proc.pid), 9_999_991)).toBe(EXIT_OK);
+    const line = logs
+      .join('')
+      .split('\n')
+      .find((l) => l.startsWith(STARTED_BY_LINE_PREFIX))!;
+    // A reader of `(`@vdx_by` <who>)` — a vdx before this, echelon's STARTED_BY — reads it as before.
+    expect(line).toMatch(/^· this session was started by .*\(`@vdx_by` (hq|letter|agent)\)/);
+    expect(line).toMatch(/\(`@vdx_by` (\w+)\b/);
+    expect(line).toContain(`tmux session \`space-hq@testhost-hq\` (pane ${hqPane}) on testhost`);
+    expect(line).toContain(`opening sha256:${openingHash(['Brief: do it'])}`);
+
+    // `vdx ai@testhost` from an agent on lft: ssh's shell here has no CLAUDECODE, the mark comes with the start, and
+    // goes no further than its pane (18.12, mediko-hq's steps on m3).
+    before = agents().map((a) => a.pane.paneId);
+    const sshed: AiDeps = {
+      ...deps(),
+      env: { ...deps().env, VDX_BY: 'agent', VDX_BY_SESSION: 'mediko-hq@lft-hq %12 lft' },
+    };
+    expect(runAi({ ...opts, path: root, focused: true, topic: 'remote step', detach: true }, sshed)).toBe(EXIT_OK);
+    const remote = newest(before);
+    expect(opt(remote.pane.paneId, '@vdx_by')).toBe('agent');
+    expect(opt(remote.pane.paneId, '@vdx_by_session')).toBe('mediko-hq@lft-hq %12 lft');
+    expect(opt(remote.pane.paneId, '@vdx_opening')).toBe(openingHash(['remote step']));
+    expect(sshed.env['VDX_BY']).toBeUndefined();
+    expect(sshed.env['VDX_BY_SESSION']).toBeUndefined();
+
+    // The person's start: every mark empty, and no hash in the check line.
+    before = agents().map((a) => a.pane.paneId);
+    expect(runAi({ ...opts, path: root, focused: true, topic: 'mine', detach: true }, deps())).toBe(EXIT_OK);
+    const mine = newest(before);
+    for (const o of ['@vdx_by', '@vdx_by_session', '@vdx_opening']) expect(opt(mine.pane.paneId, o)).toBe('');
+  }, 60_000);
+
+  // hq-session-mode Sidetrack #8 (б), echelon `vdx-by-respawn-branch`: the open pane restarted into a new conversation —
+  // ♻ and `--restart --new` — is this start's, either way; one that goes on keeps who began it.
+  it('a restart into a new conversation marks the pane anew, either way; one that goes on keeps the marks', () => {
+    writeProfile(['--base'], true);
+    killServer(tmux);
+    const agents = () => findAgentPanes(tmux.panes(), listProcesses(), root, 'fake-agent');
+    const opt = (paneId: string, o: string) =>
+      tmux.tryRun(['display-message', '-p', '-t', paneId, `#{${o}}`])?.trim() ?? '';
+    const agent: AiDeps = { ...deps(), env: { ...deps().env, CLAUDECODE: '1' } };
+
+    expect(runAi({ ...opts, path: root, focused: true, topic: 'mine', detach: true }, deps())).toBe(EXIT_OK);
+    const pane = agents()[0]!.pane.paneId;
+    expect(opt(pane, '@vdx_by')).toBe('');
+
+    // An agent restarts the person's session into a new conversation with its brief.
+    expect(
+      runAi(
+        { ...opts, path: root, restart: true, fresh: true, focused: true, topic: 'step', prompt: 'the brief' },
+        { ...agent, env: { ...agent.env } },
+      ),
+    ).toBe(EXIT_OK);
+    expect(agents().map((a) => a.pane.paneId)).toEqual([pane]);
+    expect(opt(pane, '@vdx_by')).toBe('agent');
+    expect(opt(pane, '@vdx_opening')).toBe(openingHash(['the brief']));
+
+    // The person restarts it, going on in its conversation: the start's marks stay.
+    expect(runAi({ ...opts, path: root, restart: true }, deps())).toBe(EXIT_OK);
+    expect(agents()[0]!.proc.args).toMatch(/--resume-me/);
+    expect(opt(pane, '@vdx_by')).toBe('agent');
+
+    // The person restarts the step's pane into a new conversation: it is theirs.
+    expect(runAi({ ...opts, path: root, restart: true, fresh: true, focused: true, topic: 'mine again' }, deps())).toBe(
+      EXIT_OK,
+    );
+    expect(agents().map((a) => a.pane.paneId)).toEqual([pane]);
+    expect(opt(pane, '@vdx_by')).toBe('');
+    expect(opt(pane, '@vdx_opening')).toBe('');
+  }, 60_000);
+
+  // intercom-session-mode Sidetrack #12; t23b-program `hq-step-closes-itself`, п. 2: a step the person writes in is
+  // theirs. A wake from another session and the start's own first prompt are not their word.
+  it('the person writes in a step an HQ started: --close leaves it open; a wake and the first prompt do not', () => {
+    writeProfile(['--base'], true);
+    killServer(tmux);
+    const agents = () => findAgentPanes(tmux.panes(), listProcesses(), root, 'fake-agent');
+    const stays = (session: string) => tmux.tryRun(['show-options', '-qv', '-t', `=${session}:`, '@vdx_stays'])?.trim();
+    const toolOf = (agentPid: number) => () => [
+      ...listProcesses(),
+      { pid: 9_999_991, ppid: agentPid, args: 'node vdx ai --close' },
+    ];
+    const config = path.join(base, '.claude');
+    const hq: AiDeps = { ...deps(), env: { ...deps().env, VDX_HQ: '1', CLAUDECODE: '1' } };
+    const startLine = hookLine(
+      `${machineLine('testhost')}; …\n${STARTED_BY_LINE_PREFIX} the project's HQ session (\`@vdx_by\` hq), not by the user.`,
+    );
+    const wake =
+      'Another Claude session sent a message:\n📬 intercom: `x-outcome` from `echelon` — /vdm:intercom check';
+    const step = (id: string, lines: string[]) => {
+      expect(runAi({ ...opts, path: root, focused: true, topic: 'step', detach: true, prompt: 'Brief' }, hq)).toBe(
+        EXIT_OK,
+      );
+      const a = agents().at(-1)!;
+      fs.mkdirSync(path.join(config, 'sessions'), { recursive: true });
+      fs.writeFileSync(path.join(config, 'sessions', `${a.proc.pid}.json`), JSON.stringify({ sessionId: id }));
+      writeConversation(config, root, id, lines, 0);
+      return a;
+    };
+
+    // Its brief, a wake, a task's notice: nobody wrote in it — it ends itself.
+    const quiet = step(ID.a, [
+      startLine,
+      turnLine('Brief', '2026-12-22T10:00:00Z'),
+      turnLine(wake, '2026-12-22T10:05:00Z', 'peer'),
+      turnLine('<task-notification>done</task-notification>', '2026-12-22T10:06:00Z', 'task_notification'),
+    ]);
+    expect(
+      runAiState(root, { ...deps(), env: { ...deps().env, TMUX: 'x', TMUX_PANE: quiet.pane.paneId } }, 9_999_991, ID.a),
+    ).toBe(EXIT_OK);
+    expect(stays(quiet.pane.session)).toBe('');
+    logs = [];
+    expect(runAiClose(root, 0, { ...deps(), processes: toolOf(quiet.proc.pid) }, 9_999_991)).toBe(EXIT_OK);
+    expect(logs.join('\n')).toContain('the focused session closes in 2 s');
+    sleepSync(3_000);
+    expect(agents()).toHaveLength(0);
+
+    // The person wrote in it — in the turn that runs `--close`: it stays.
+    const joined = step(ID.b, [
+      startLine,
+      turnLine('Brief', '2026-12-22T10:00:00Z'),
+      turnLine(wake, '2026-12-22T10:05:00Z', 'peer'),
+      turnLine('ок, жду утра', '2026-12-22T10:07:00Z'),
+    ]);
+    expect(stays(joined.pane.session)).toBe('');
+    logs = [];
+    expect(runAiClose(root, 0, { ...deps(), processes: toolOf(joined.proc.pid) }, 9_999_991)).toBe(EXIT_OK);
+    expect(logs.join('\n')).toContain('the user wrote in this focused session — it is theirs now and stays open');
+    expect(stays(joined.pane.session)).toBe('1');
+    sleepSync(3_000);
+    expect(agents().map((a) => a.proc.pid)).toEqual([joined.proc.pid]);
+  }, 60_000);
+
+  it('the person writes in a step: the turn-end hook marks it before anybody closes it', () => {
+    writeProfile(['--base'], true);
+    killServer(tmux);
+    const agents = () => findAgentPanes(tmux.panes(), listProcesses(), root, 'fake-agent');
+    const stays = (session: string) => tmux.tryRun(['show-options', '-qv', '-t', `=${session}:`, '@vdx_stays'])?.trim();
+    const config = path.join(base, '.claude');
+    const agent: AiDeps = { ...deps(), env: { ...deps().env, CLAUDECODE: '1' } };
+    expect(runAi({ ...opts, path: root, focused: true, topic: 'step', detach: true, prompt: 'Brief' }, agent)).toBe(
+      EXIT_OK,
+    );
+    const a = agents()[0]!;
+    writeConversation(
+      config,
+      root,
+      ID.c,
+      [
+        hookLine(
+          `${machineLine('testhost')}; …\n${STARTED_BY_LINE_PREFIX} an agent (\`@vdx_by\` agent), not by the user.`,
+        ),
+        turnLine('Brief', '2026-12-22T10:00:00Z'),
+        turnLine('а что с lft?', '2026-12-22T10:07:00Z'),
+      ],
+      0,
+    );
+    const hook = { ...deps(), env: { ...deps().env, TMUX: 'x', TMUX_PANE: a.pane.paneId } };
+    expect(runAiState(root, hook, 9_999_991, ID.c)).toBe(EXIT_OK);
+    expect(stays(a.pane.session)).toBe('1');
   }, 60_000);
 
   describe('a start under way, the agent not among the processes yet', () => {
@@ -4211,6 +4431,7 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         title?: string;
         hq?: boolean;
         mail?: boolean;
+        by?: 'hq' | 'letter' | 'agent';
       };
       /** At a terminal here, m3 running `agents` in the project; the attach is only noted. */
       const withM3 = (agents: There[]) => {
@@ -4258,6 +4479,7 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
                       topic: a.topic ?? null,
                       mail: a.mail ?? false,
                       hq: a.hq ?? false,
+                      by: a.by ?? null,
                       openAt: [],
                       title: a.title ?? null,
                       empty: false,
@@ -4343,6 +4565,30 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         expect(text()).toContain(
           'an agent of this project is running on m3 now (proj@m3, idle), on «Выгрузка счетов» (alike: выгрузка)',
         );
+        expect(tmux.hasSession('proj@testhost')).toBe(false);
+      });
+
+      // infra-hq `focused-start-agent-step-same-tree` (17.12): a step of an HQ's queue ran on m3, the person started a
+      // focused session in the same tree on lft on another topic, and nothing was said.
+      it('a step an agent runs there, on any topic: asked, and the line says why', () => {
+        const questions: string[] = [];
+        const d = ask(
+          withM3([
+            { pid: 20004, session: 'proj@m3-2', id: ID.b, focused: true, topic: 'Шаг 1 очереди', by: 'hq' },
+            { pid: 20005, session: 'proj@m3-mail', id: ID.d, focused: false, mail: true, by: 'letter' },
+          ]),
+          questions,
+        );
+        answers = [''];
+        expect(runAi({ ...opts, path: root, focused: true, topic: 'выгрузка карт', detach: false }, d, NO_AGENT)).toBe(
+          EXIT_LAUNCH_FAILED,
+        );
+        expect(questions).toEqual(['Start a new conversation here, on testhost, anyway? [y/N]: ']);
+        expect(text()).toContain(
+          'an agent of this project is running on m3 now (proj@m3-2, idle), a step an agent started — «Шаг 1 очереди»; ' +
+            '.git goes between the machines by Syncthing',
+        );
+        expect(text()).not.toContain('proj@m3-mail');
         expect(tmux.hasSession('proj@testhost')).toBe(false);
       });
 
@@ -5690,13 +5936,13 @@ describe('vdx ai@host', () => {
       fs.mkdirSync(path.join(dir, 'home', 'AI Projects', 'vdx'), { recursive: true });
       fs.writeFileSync(
         path.join(dir, 'bin', 'vdx'),
-        '#!/bin/sh\nif [ "$1" = --version ]; then [ -n "$STUB_VERSION" ] || exit 1; echo "$STUB_VERSION"; exit 0; fi\nprintf \'%s\\n\' "$@"\necho "from=$VDX_AI_FROM"\n',
+        '#!/bin/sh\nif [ "$1" = --version ]; then [ -n "$STUB_VERSION" ] || exit 1; echo "$STUB_VERSION"; exit 0; fi\nprintf \'%s\\n\' "$@"\necho "from=$VDX_AI_FROM"\necho "by=$VDX_BY"\necho "bysession=$VDX_BY_SESSION"\n',
         { mode: 0o755 },
       );
     });
     afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    const run = (stubVersion: string, o = opts) => {
+    const run = (stubVersion: string, o = opts, start?: Parameters<typeof remoteAiArgs>[0]['start']) => {
       const script = remoteAiArgs({
         host: 'm3',
         from: 'lft',
@@ -5705,6 +5951,7 @@ describe('vdx ai@host', () => {
         version: '0.14.0',
         opts: o,
         tty: false,
+        start,
       })[2]!;
       const res = spawnSync('/bin/sh', ['-c', script], {
         encoding: 'utf8',
@@ -5716,8 +5963,10 @@ describe('vdx ai@host', () => {
       });
       const out = res.stdout.split('\n').filter(Boolean);
       return {
-        args: out.filter((l) => !l.startsWith('from=')),
+        args: out.filter((l) => !/^(from|by|bysession)=/.test(l)),
         from: out.find((l) => l.startsWith('from='))?.slice(5),
+        by: out.find((l) => l.startsWith('by='))?.slice(3),
+        bySession: out.find((l) => l.startsWith('bysession='))?.slice(10),
         note: res.stderr.trim(),
         status: res.status,
       };
@@ -5745,6 +5994,18 @@ describe('vdx ai@host', () => {
 
     it('tells the vdx there which machine the person sits at', () => {
       expect(run('0.14.0').from).toBe('lft');
+    });
+
+    // hq-session-mode Sidetrack #8 (а): ssh's shell there has no CLAUDECODE — the start's mark goes with it.
+    it("tells the vdx there who started it and from which session; the person's start, nothing", () => {
+      const r = run('0.14.0', { ...opts, focused: true, detach: true }, { by: 'hq', from: 'mediko-hq@lft-hq %12 lft' });
+      expect(r.by).toBe('hq');
+      expect(r.bySession).toBe('mediko-hq@lft-hq %12 lft');
+      expect(r.args).toEqual(['ai', path.join(dir, 'home', 'AI Projects', 'vdx'), '--focused', '--detach']);
+      const odd = run('0.14.0', opts, { by: 'agent', from: "it's mine %3 lft" });
+      expect(odd.bySession).toBe("it's mine %3 lft");
+      const person = run('0.14.0', opts, { by: null, from: null });
+      expect([person.by, person.bySession]).toEqual(['', '']);
     });
 
     it('passes --focused on', () => {

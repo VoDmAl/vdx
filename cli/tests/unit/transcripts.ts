@@ -13,6 +13,29 @@ export const hookLine = (text: string) =>
       hookEvent: 'SessionStart',
     },
   });
+/**
+ * A session-start hook's record at a resume, as Claude Code 2.1.333 wrote it in echelon's `92a14df1` (03.12): the
+ * text only in `stdout`, the hook's JSON, and no `hook_additional_context` beside it.
+ */
+export const resumeHookLine = (text: string, json = true) =>
+  JSON.stringify({
+    type: 'attachment',
+    attachment: {
+      type: 'hook_success',
+      hookName: 'SessionStart:resume',
+      toolUseID: '8dbc9cf3-e262-4c70-84e3-f9ca2783ef41',
+      hookEvent: 'SessionStart',
+      content: '',
+      stdout: json
+        ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } }) + '\n'
+        : text + '\n',
+      stderr: '',
+      exitCode: 0,
+      command: '"${CLAUDE_PLUGIN_ROOT}"/scripts/session-start.sh',
+      durationMs: 4127,
+    },
+    timestamp: '2026-12-03T02:32:57.903Z',
+  });
 export const userLine = (text: string, entrypoint = 'cli') =>
   JSON.stringify({ type: 'user', entrypoint, message: { role: 'user', content: text } });
 export const promptLine = (text: string) => JSON.stringify({ type: 'last-prompt', lastPrompt: text });
