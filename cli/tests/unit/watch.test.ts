@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { attachingSeat } from '../../src/ai.ts';
 import {
   attachCommand,
@@ -12,8 +12,10 @@ import {
   parseCreated,
   parseWorkspaces,
   planPass,
+  seenGroups,
   startWatch,
   watch,
+  watcherRuns,
   type WatchConfig,
   type WatchDeps,
   type WatchedSession,
@@ -68,13 +70,13 @@ const session = (over: Partial<WatchedSession> = {}): WatchedSession => ({
 describe('cmux answers, as cmux 0.65.2 gives them', () => {
   it('the workspaces, the ref of a new one, a group by name', () => {
     expect(parseWorkspaces(workspaceList(workspace('A-1', 'workspace:1', 'HQ', true)))).toEqual([
-      { id: 'A-1', ref: 'workspace:1' },
+      { id: 'A-1', ref: 'workspace:1', description: null },
     ]);
     expect(parseWorkspaces('Error: ERROR: Access denied')).toBeNull();
     // A notice on stderr comes in the same text: the JSON is still read.
     expect(
       parseWorkspaces(`${workspaceList(workspace('A-1', 'workspace:1', 'HQ'))}\nnotice: update available\n`),
-    ).toEqual([{ id: 'A-1', ref: 'workspace:1' }]);
+    ).toEqual([{ id: 'A-1', ref: 'workspace:1', description: null }]);
     expect(parseCreated('OK workspace:1000050059\n')).toBe('workspace:1000050059');
     expect(parseCreated('OK workspace=workspace:12 window=window:1 index=3\n')).toBe('workspace:12');
     expect(parseCreated('Error: no such group')).toBeNull();
@@ -310,7 +312,7 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
    * A cmux with the watcher's tab, the group made on its first ask, and the tabs it opens; what was asked of it.
    * `lag` — lists asked after a create before the new tab is in them.
    */
-  const fakeCmux = (lag = 0) => {
+  const fakeCmux = (lag = 0, others: { ref: string; name: string; members: string[] }[] = []) => {
     const calls: string[][] = [];
     const tabs: ReturnType<typeof workspace>[] = [workspace('OWN', 'workspace:50', 'watch')];
     const listedFrom = new Map<string, number>();
@@ -321,7 +323,12 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
       calls.push(args);
       const [a, b] = args;
       if (a === 'identify') return { status: 0, out: identify('workspace:50') };
-      if (a === 'workspace-group' && b === 'list') return { status: 0, out: groupList(...(group ? [group] : [])) };
+      if (a === 'workspace-group' && b === 'list')
+        return { status: 0, out: groupList(...(group ? [group] : []), ...others) };
+      if (a === 'workspace-group' && b === 'create' && args[3] !== 'tmux') {
+        others.push({ ref: `workspace_group:${70 + others.length}`, name: args[3]!, members: [args[5]!] });
+        return { status: 0, out: 'OK\n' };
+      }
       if (a === 'workspace-group' && b === 'create') {
         group = { ref: 'workspace_group:5', name: 'tmux', members: ['workspace:50'] };
         return { status: 0, out: 'OK workspace_group:5\n' };
@@ -332,13 +339,19 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
       }
       if (a === 'workspace' && b === 'create') {
         const ref = `workspace:${next++}`;
+        others.find((g) => g.ref === args[args.indexOf('--group') + 1])?.members.push(ref);
         tabs.push(workspace(`ID-${ref}`, ref, 'zsh'));
         listedFrom.set(`ID-${ref}`, lists + 1 + lag);
         return { status: 0, out: `OK ${ref}\n` };
       }
+      if (a === 'workspace-action') {
+        const tab = tabs.find((t) => t.id === args[2]) as { description: string | null } | undefined;
+        if (tab) tab.description = args[4] === 'set-description' ? args[6]! : null;
+      }
       return { status: 0, out: '' };
     };
-    return { cmux, calls };
+    const describedBy = () => calls.filter((c) => c[0] === 'workspace-action').map((c) => c.slice(2));
+    return { cmux, calls, tabs, others, describedBy };
   };
   const deps = (over: Partial<WatchDeps>): WatchDeps => ({
     cmux: () => ({ status: 1, out: '' }),
@@ -348,7 +361,8 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     sleep: () => {},
     now: () => 1_000,
     stateFile: path.join(dir, 'watch.json'),
-    pidAlive: () => false,
+    descriptions: path.join(dir, 'descriptions'),
+    runs: () => false,
     pid: 4242,
     ...over,
   });
@@ -430,7 +444,7 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     );
     const { cmux, calls } = fakeCmux();
     const said: string[] = [];
-    expect(watch(config, deps({ cmux, pidAlive: (pid) => pid === 99, log: (l) => said.push(l) }))).toBe(0);
+    expect(watch(config, deps({ cmux, runs: (pid) => pid === 99, log: (l) => said.push(l) }))).toBe(0);
     expect(said).toEqual(['vdx ai --watch already runs (pid 99, tab workspace:50)']);
     expect(calls).toEqual([]);
   });
@@ -441,7 +455,7 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     const stateFile = path.join(dir, 'watch.json');
     let now = Date.now();
     const start = (alive: (pid: number) => boolean) =>
-      startWatch({ cmux, log: () => {}, stateFile, pidAlive: alive, now: () => now });
+      startWatch({ cmux, log: () => {}, stateFile, runs: alive, now: () => now });
     expect(start(() => false)).toBe(0);
     expect(calls).toEqual([['workspace', 'create', '--focus', 'false', '--env', 'VDX_WATCH=1']]);
     // Every tab of a cmux just started asks at once: one tab.
@@ -475,11 +489,198 @@ describe('watch: one watcher, its group, its passes (with cmux, tmux and ssh as 
     expect(calls.filter((c) => c[0] === 'workspace' && c[1] === 'create')).toHaveLength(1);
   });
 
+  // nas-info `watch-tabs-without-description`: a watcher's tab had neither 👑 HQ nor the topic.
+  it('a tab carries the topic of its session and follows it; one the person set, or an unknown topic, is left alone', () => {
+    const c = fakeCmux();
+    let pass = 0;
+    const long = 'я'.repeat(201);
+    const topics = [undefined, null, 'a_b', 'a_b', 'a_b', long, 'next', 'next', null];
+    // The person's own words from the seventh pass on: neither a new topic nor none touches them.
+    const mine = () => void ((c.tabs[1] as { description: string | null }).description = 'my own words');
+    const local = () => {
+      const topic = topics[pass++];
+      if (pass === 7) mine();
+      return [session({ openAt: pass > 2 ? ['m3'] : [], ...(topic === undefined ? {} : { topic }) })];
+    };
+    const kept = () => fs.readdirSync(path.join(dir, 'descriptions'));
+    expect(watch({ ...config, passes: 6 }, deps({ cmux: c.cmux, local }))).toBe(0);
+    const id = 'ID-workspace:60';
+    // Python's cut in nas-info's cmux-topics.py: 200 characters and «…».
+    expect(c.describedBy()).toEqual([
+      [id, '--action', 'set-description', '--description', 'a\\_b'],
+      [id, '--action', 'set-description', '--description', `${'я'.repeat(200)}…`],
+    ]);
+    expect(kept()).toHaveLength(1);
+    expect(watch({ ...config, passes: 3 }, deps({ cmux: c.cmux, local, pid: 4243 }))).toBe(0);
+    expect(c.describedBy()).toHaveLength(2);
+  });
+
+  it('a description the person removed stays removed while the topic is the same; no topic — ours goes', () => {
+    const c = fakeCmux();
+    let topic: string | null = 'one';
+    let shown = false;
+    const local = () => [session({ topic, openAt: shown ? ['m3'] : [] })];
+    watch({ ...config, passes: 2 }, deps({ cmux: c.cmux, local }));
+    shown = true;
+    watch({ ...config, passes: 1 }, deps({ cmux: c.cmux, local }));
+    expect(c.describedBy()).toHaveLength(1);
+    (c.tabs[1] as { description: string | null }).description = null;
+    watch({ ...config, passes: 2 }, deps({ cmux: c.cmux, local }));
+    expect(c.describedBy()).toHaveLength(1);
+    topic = 'two';
+    watch({ ...config, passes: 1 }, deps({ cmux: c.cmux, local }));
+    topic = null;
+    watch({ ...config, passes: 1 }, deps({ cmux: c.cmux, local }));
+    expect(c.describedBy().map((x) => x.slice(2))).toEqual([
+      ['set-description', '--description', 'one'],
+      ['set-description', '--description', 'two'],
+      ['clear-description'],
+    ]);
+    expect(fs.readdirSync(path.join(dir, 'descriptions'))).toEqual([]);
+  });
+
+  // lft, 2026-12-17: every tab closed with cmux, and the owner put 16 back into their groups by hand.
+  it('a tab comes back in the group the person kept it in — by name, made again when cmux lost it', () => {
+    const hq = { ref: 'workspace_group:8', name: 'HQ', members: [] as string[] };
+    const c = fakeCmux(0, [hq]);
+    let created = 1;
+    let shown = false;
+    const local = () => [session({ created, openAt: shown ? ['m3'] : [] })];
+    const run = (passes: number) => watch({ ...config, remoteEvery: 1, passes }, deps({ cmux: c.cmux, local }));
+    run(2);
+    shown = true;
+    hq.members.push('workspace:60');
+    run(1);
+    // cmux gone with its tabs and groups; the session back after a reboot — another one under the same name.
+    c.tabs.splice(1);
+    c.others.splice(0);
+    created = 2;
+    shown = false;
+    run(2);
+    const creates = c.calls.filter((x) => x[0] === 'workspace' && x[1] === 'create');
+    expect(creates).toHaveLength(2);
+    expect(creates[0]).toContain('workspace_group:5');
+    expect(creates[1]).not.toContain('--group');
+    expect(c.calls).toContainEqual(['workspace-group', 'create', '--name', 'HQ', '--from', 'workspace:61']);
+    expect(c.others).toEqual([{ ref: 'workspace_group:70', name: 'HQ', members: ['workspace:61'] }]);
+    // The group there again: the next one goes into it.
+    c.tabs.splice(1);
+    created = 3;
+    run(2);
+    expect(c.calls.filter((x) => x[1] === 'create' && x[0] === 'workspace')[2]).toContain('workspace_group:70');
+  });
+
+  it('seenGroups: back in «tmux» — forgotten; in no group — kept; a week unseen — forgotten', () => {
+    const tab = { id: 'W-1', ref: 'workspace:9', key: keyOf(session()) };
+    const place = 'm3\tproj@m3';
+    const ws = [{ id: 'W-1', ref: 'workspace:9' }];
+    const seen = (before: Record<string, { name: string; at: number }>, name: string | null, now = 1_000) =>
+      seenGroups(before, [tab], ws, name ? [{ name, ref: 'g', members: ['workspace:9'] }] : [], now);
+    const inHq = seen({}, 'HQ');
+    expect(inHq).toEqual({ [place]: { name: 'HQ', at: 1_000 } });
+    expect(seen(inHq, null)).toEqual(inHq);
+    expect(seen(inHq, 'tmux')).toEqual({});
+    expect(seen(inHq, null, 1_000 + 8 * 86_400_000)).toEqual({});
+  });
+
   it('cmux that does not say which tab this is: exit 4, nothing opened', () => {
     const said: string[] = [];
     expect(watch(config, deps({ cmux: () => ({ status: 1, out: 'Error' }), log: (l) => said.push(l) }))).toBe(4);
     expect(said[0]).toContain('cmux did not say which tab this is');
   });
+});
+
+// nas-info `watch-pid-reused-after-reboot`: pids start over after a reboot, and watch.json does not. Real processes.
+describe('the pid in watch.json: a watcher, or whoever took its number', () => {
+  const VDX = path.resolve(__dirname, '..', '..', 'bin', 'vdx.cjs');
+  let home: string;
+  let project: string;
+  const started: ReturnType<typeof spawn>[] = [];
+  const run = (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => {
+    const child = spawn(cmd, args, { stdio: 'ignore', ...opts });
+    started.push(child);
+    return child.pid!;
+  };
+  const until = (check: () => boolean, ms = 15_000) => {
+    const end = Date.now() + ms;
+    while (!check() && Date.now() < end) spawnSync('sleep', ['0.1']);
+    return check();
+  };
+  const cwdOf = (pid: number) =>
+    fs.existsSync(`/proc/${pid}/cwd`)
+      ? fs.readlinkSync(`/proc/${pid}/cwd`)
+      : spawnSync('lsof', ['-a', '-d', 'cwd', '-p', String(pid), '-Fn'], { encoding: 'utf8' }).stdout.match(
+          /^n(.*)$/m,
+        )?.[1];
+  const stateFile = () => path.join(home, '.local', 'state', 'vdx', 'watch.json');
+  const state = () => JSON.parse(fs.readFileSync(stateFile(), 'utf8')) as { pid: number };
+  const writePid = (pid: number) => {
+    fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+    fs.writeFileSync(stateFile(), JSON.stringify({ pid, started: 1, workspace: null, memory: emptyMemory() }));
+  };
+  const cmuxCalls = () => fs.readFileSync(path.join(home, 'cmux.log'), 'utf8');
+  /** A cmux tab with a home, a tmux server and a cmux of its own. */
+  const env = (): NodeJS.ProcessEnv => ({
+    PATH: process.env['PATH'],
+    HOME: home,
+    TMUX_TMPDIR: home,
+    CMUX_SURFACE_ID: 'SURF-1',
+    CMUX_BUNDLED_CLI_PATH: path.join(home, 'cmux'),
+    VDX_OFFLINE: '1',
+  });
+  beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-watcher-')));
+    project = path.join(home, 'project');
+    fs.mkdirSync(project);
+    fs.writeFileSync(path.join(home, 'cmux.log'), '');
+    fs.writeFileSync(
+      path.join(home, 'cmux'),
+      `#!/bin/sh\necho "$*" >> "$HOME/cmux.log"\ncase "$1 $2" in\n` +
+        `identify*) echo '${identify('workspace:50')}';;\n` +
+        `'workspace-group list') echo '${groupList({ ref: 'workspace_group:5', name: 'tmux', members: ['workspace:50'] })}';;\n` +
+        `'workspace list') echo '{"workspaces":[]}';;\n` +
+        `'workspace create') echo 'OK workspace:70';;\nesac\n`,
+      { mode: 0o755 },
+    );
+  });
+  afterEach(() => {
+    for (const c of started.splice(0)) c.kill('SIGKILL');
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('watcherRuns: a watcher by its command, from the package and from a clone; no other process', () => {
+    const like = (...args: string[]) => run(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', '--', ...args]);
+    expect(watcherRuns(like('/opt/bin/vdx', 'ai', '--watch'))).toBe(true);
+    expect(watcherRuns(like('src/index.ts', 'ai', '--watch'))).toBe(true);
+    expect(watcherRuns(like('/opt/bin/vdx', 'ai', '--watch', '--detach'))).toBe(false);
+    expect(watcherRuns(run('sleep', ['30']))).toBe(false);
+    expect(watcherRuns(2 ** 30)).toBe(false);
+  });
+
+  it('starts over the pid of another process, stands in no project, and a second one gives way to it', () => {
+    writePid(run('sleep', ['30']));
+    const pid = run(process.execPath, [VDX, 'ai', '--watch'], { cwd: project, env: env() });
+    expect(until(() => state().pid === pid)).toBe(true);
+    expect(cwdOf(pid)).toBe(home);
+    // watch.json has the fields a vdx before 0.86 wrote: beside a live watcher nothing starts.
+    const vdx = (...args: string[]) =>
+      spawnSync(process.execPath, [VDX, 'ai', '--watch', ...args], { env: env(), encoding: 'utf8', timeout: 15_000 });
+    expect(vdx().stderr).toContain(`already runs (pid ${pid}`);
+    expect(vdx('--detach').status).toBe(0);
+    expect(cmuxCalls()).not.toContain('workspace create');
+  }, 60_000);
+
+  it('--detach over the pid of another process opens the tab: by the line in ~/.zshrc, without one — with a command', () => {
+    writePid(run('sleep', ['30']));
+    const detach = () => spawnSync(process.execPath, [VDX, 'ai', '--watch', '--detach'], { env: env() }).status;
+    expect(detach()).toBe(0);
+    expect(cmuxCalls()).toMatch(/^workspace create --focus false --env VDX_WATCH=1 --command .*ai --watch\n$/);
+    fs.rmSync(`${stateFile()}.start`);
+    fs.writeFileSync(path.join(home, 'cmux.log'), '');
+    fs.writeFileSync(path.join(home, '.zshrc'), 'if [[ $VDX_WATCH == 1 ]]; then vdx ai --watch; fi\n');
+    expect(detach()).toBe(0);
+    expect(cmuxCalls()).toBe('workspace create --focus false --env VDX_WATCH=1\n');
+  }, 60_000);
 });
 
 // `vdx ai --hq` on m3, 2026-12-01: 7 s between its new-session and its attach, and the watcher gave the session a tab of

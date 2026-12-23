@@ -115,8 +115,69 @@ export function takeCmuxLine(maxMs = 5_000): { taken: string; waitedMs: number }
   }
 }
 
+/** Where vdx keeps the description it set on a workspace: another text there is the person's. */
+export function descriptionDir(home: string): string {
+  return path.join(home, '.cache', 'vdx', 'cmux');
+}
+
+const descriptionFile = (dir: string, workspace: string) => path.join(dir, workspace.replace(/[^A-Za-z0-9_-]/g, '_'));
+
+/** cut at this many characters, as nas-info's `cmux-topics.py` cuts it: both write one tab until it is gone there */
+const DESCRIPTION_MAX = 200;
+
+/** A topic as a workspace's description: Markdown would turn these into emphasis, a link or code. */
+function descriptionText(topic: string): string {
+  const chars = [...topic];
+  const cut = chars.length > DESCRIPTION_MAX ? `${chars.slice(0, DESCRIPTION_MAX).join('')}…` : topic;
+  return cut.replace(/[\\`*_[\]]/g, '\\$&');
+}
+
+/**
+ * The topic as the description of a tab the watcher opened (cmux-sidebar-all-tmux-sessions DL #8), by the rule and
+ * the memory of `bin/vdx-cmux-topic.cjs`: one the person set stays; ours the person removed does not come back
+ * while the topic is the same; no topic — ours goes. `now` — the description cmux says the tab has. False — not
+ * settled: the person's text is there, or cmux refused; asked again later.
+ */
+export function describeWorkspace(input: {
+  workspace: string;
+  now: string | null;
+  topic: string | null;
+  dir: string;
+  cmux: (args: string[]) => { status: number };
+}): boolean {
+  const file = descriptionFile(input.dir, input.workspace);
+  let mine: string | null = null;
+  try {
+    mine = fs.readFileSync(file, 'utf8');
+  } catch {
+    // nothing of ours there
+  }
+  if (input.now && input.now !== mine) return false;
+  const act = (...args: string[]) =>
+    input.cmux(['workspace-action', '--workspace', input.workspace, '--action', ...args]).status === 0;
+  if (input.topic) {
+    const text = descriptionText(input.topic);
+    if (text === mine) return true;
+    fs.mkdirSync(input.dir, { recursive: true });
+    // Written first: stopped right after the set, the next run still knows the description is ours.
+    fs.writeFileSync(file, text);
+    if (act('set-description', '--description', text)) return true;
+    fs.rmSync(file, { force: true });
+    return false;
+  }
+  if (mine === null) return true;
+  if (input.now && !act('clear-description')) return false;
+  fs.rmSync(file, { force: true });
+  return true;
+}
+
+/** The tab is gone from cmux: what was set on it is no longer kept. */
+export function forgetDescription(dir: string, workspace: string): void {
+  fs.rmSync(descriptionFile(dir, workspace), { force: true });
+}
+
 function args(mode: 'watch' | 'clear', ws: { workspace: string; cli: string }, source: TopicSource, home: string) {
-  const dir = path.join(home, '.cache', 'vdx', 'cmux');
+  const dir = descriptionDir(home);
   fs.mkdirSync(dir, { recursive: true });
   return [
     SCRIPT,
@@ -126,7 +187,7 @@ function args(mode: 'watch' | 'clear', ws: { workspace: string; cli: string }, s
     '--cli',
     ws.cli,
     '--state',
-    path.join(dir, ws.workspace.replace(/[^A-Za-z0-9_-]/g, '_')),
+    descriptionFile(dir, ws.workspace),
     '--snapshot',
     cmuxSnapshotPath(home),
     ...('host' in source

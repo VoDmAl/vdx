@@ -62,7 +62,7 @@ import {
 } from './memory.ts';
 import { at, errorMessage, isStringList, str } from './narrow.ts';
 import { projectHq, sameDir, type ProjectHq } from './hq.ts';
-import { CMUX_TOKEN_ENV_VAR, CMUX_TOKEN_OPTION, cmuxToken, takeCmuxLine, watchTopic } from './cmux.ts';
+import { CMUX_TOKEN_ENV_VAR, CMUX_TOKEN_OPTION, cmuxToken, descriptionDir, takeCmuxLine, watchTopic } from './cmux.ts';
 import {
   TAB_FROM_ENV_VAR,
   TAB_NOW_ENV_VAR,
@@ -120,7 +120,16 @@ import {
 import { fzfPick, type PickerAnswer, type PickerInput, rowsWidth } from './picker.ts';
 import { awaitReach, reach } from './reach.ts';
 import { dequeue, enqueue, intercomLimit, lettersSessions, queued } from './intercom-queue.ts';
-import { startWatch, watch, type WatchedSession } from './watch.ts';
+import {
+  deadWatcher,
+  isPlace,
+  startWatch,
+  WATCH_ENV_VAR,
+  watch,
+  type WatchedSession,
+  watcherRuns,
+  watchStateFile,
+} from './watch.ts';
 
 /**
  * `vdx ai` — start the person's agent in a project, with the flags their
@@ -5082,9 +5091,9 @@ function tabs(n: number): string {
 }
 
 /** The command a tab a restore opens starts with: this vdx by the paths it runs from — the tab's PATH is cmux's. */
-function tabCommand(): string {
+function tabCommand(flag: '--tab' | '--watch' = '--tab'): string {
   const words = [process.execPath, process.argv[1] ?? ''];
-  return words.every((w) => /^[A-Za-z0-9/._+@-]+$/.test(w)) ? `${words.join(' ')} ai --tab` : 'vdx ai --tab';
+  return words.every((w) => /^[A-Za-z0-9/._+@-]+$/.test(w)) ? `${words.join(' ')} ai ${flag}` : `vdx ai ${flag}`;
 }
 
 function runCmux(env: NodeJS.ProcessEnv): (args: string[]) => { status: number; out: string } {
@@ -5161,6 +5170,58 @@ function restoreTabs(
   const bad = sent.length - back.length + failed.length;
   say(`${bad ? '✗' : '✓'} ${back.length} of ${tabs(send.length)} back in their sessions`);
   return { any: true, failed: bad, self };
+}
+
+/** The watcher's tab, opened once (`startWatch`): by the line in `~/.zshrc`, else by a command of its own. */
+function openWatcher(deps: AiDeps): number {
+  let line = false;
+  try {
+    line = fs.readFileSync(path.join(deps.home, '.zshrc'), 'utf8').includes(WATCH_ENV_VAR);
+  } catch {
+    // no ~/.zshrc: no line
+  }
+  return startWatch({
+    cmux: deps.cmux ?? runCmux(deps.env),
+    log: deps.log,
+    stateFile: watchStateFile(deps.home),
+    runs: watcherRuns,
+    now: Date.now,
+    command: line ? undefined : tabCommand('--watch'),
+  });
+}
+
+/**
+ * The tabs a watcher that ended held (nas-info `restore-silent-when-watcher-died`): a plain `tmux attach` leaves no
+ * record of a tab and no binding of cmux, only the watcher's memory. Sessions in it that run and that no terminal
+ * here shows — the watcher starts again and opens them; outside a cmux tab — the line that starts it.
+ */
+function restoreWatcher(deps: AiDeps, dryRun: boolean, say: (line: string) => void): { any: boolean; failed: number } {
+  const dead = deadWatcher(watchStateFile(deps.home), watcherRuns);
+  if (!dead) return { any: false, failed: 0 };
+  // Its tabs are this machine's, whoever asks over ssh.
+  const here = hostLabel(deps.env);
+  const machines = [...new Set([...dead.places].map((p) => p.split('\t')[0]!))];
+  const all = [here, ...machines.filter((m) => !sameMachine(m, here))];
+  const lost = all
+    .flatMap((m) => (m === here ? watchedSessionsHere(deps, here) : (watchedSessionsThere(deps, m, all) ?? [])))
+    .filter((s) => isPlace(dead.places, s) && !s.openAt.includes(here));
+  if (lost.length === 0) return { any: false, failed: 0 };
+  const inCmux = cmuxSurface(deps.env) !== null;
+  say(
+    `↩ the watcher of cmux tabs (vdx ai --watch) does not run here, and ${tabs(lost.length)} it held ` +
+      `${lost.length === 1 ? 'is' : 'are'} gone while the sessions run: ${lost.map((s) => s.session).join(', ')}`,
+  );
+  if (!inCmux) {
+    say(`  cmux lets only its own tabs ask it: run vdx ai --watch in a cmux tab outside tmux`);
+    return { any: true, failed: 0 };
+  }
+  if (dryRun) {
+    say(`  ▶ would start it in a tab of its own; it opens them within a minute`);
+    return { any: true, failed: 0 };
+  }
+  if (openWatcher(deps) !== EXIT_OK) return { any: true, failed: 1 };
+  say(`  ▶ started in a tab of its own; it opens them within a minute`);
+  return { any: true, failed: 0 };
 }
 
 /**
@@ -5277,6 +5338,10 @@ export function runAiRestore(dryRun: boolean, deps: AiDeps, forgetThem = false, 
   const t = restoreTabs(deps, dryRun, say);
   any ||= t.any;
   failed += t.failed;
+  // After the tabs above: a session one of them shows again is not the watcher's to open.
+  const w = restoreWatcher(deps, dryRun, say);
+  any ||= w.any;
+  failed += w.failed;
   if (!any && !t.self)
     say(
       'vdx ai --restore: nothing to bring back — no agent here went down with a tmux server, and no cmux tab here lost its session',
@@ -5604,7 +5669,7 @@ function watchedSessionsHere(deps: AiDeps, host: string): WatchedSession[] {
     deps.tmux.tryRun([
       'list-sessions',
       '-F',
-      `#{session_name}\t#{session_created}\t#{${ATTACHING_OPTION}}\t#{session_path}`,
+      `#{session_name}\t#{session_created}\t#{${ATTACHING_OPTION}}\t#{${TOPIC_OPTION}}\t#{session_path}`,
     ]) ?? '';
   const procs = deps.processes();
   const clients = deps.tmux.clients();
@@ -5615,7 +5680,7 @@ function watchedSessionsHere(deps: AiDeps, host: string): WatchedSession[] {
       .split('\n')
       .map((l) => l.split('\t'))
       .filter(([name]) => name)
-      .map(([name, created, mark, ...dir]) => {
+      .map(([name, created, mark, topic, ...dir]) => {
         const seats = clients.filter((c) => c.session === name).map((c) => clientSeat(c.pid, procs, host));
         // A start under way that will attach at a seat: shown there already (DL #6) — once, not beside its attach.
         const coming = attachingSeat(mark ?? '', now);
@@ -5624,6 +5689,7 @@ function watchedSessionsHere(deps: AiDeps, host: string): WatchedSession[] {
           session: name!,
           created: Number(created) || 0,
           path: dir.join('\t') || null,
+          topic: topic?.trim() || null,
           openAt: coming && !seats.includes(coming) ? [...seats, coming] : seats,
         };
       }),
@@ -5685,10 +5751,8 @@ export function runAiWatch(deps: AiDeps, passes?: number, detach = false): numbe
     );
     return EXIT_USAGE;
   }
-  const stateFile = path.join(deps.home, '.local', 'state', 'vdx', 'watch.json');
-  const cmux = deps.cmux ?? runCmux(deps.env);
   // From a line in `~/.zshrc`: the watcher's tab, once; nothing while it runs.
-  if (detach) return startWatch({ cmux, log: deps.log, stateFile, pidAlive, now: Date.now });
+  if (detach) return openWatcher(deps);
   const here = hostLabel(deps.env);
   let machines: string[] = [];
   try {
@@ -5698,6 +5762,12 @@ export function runAiWatch(deps: AiDeps, passes?: number, detach = false): numbe
     // a profile that does not read: this machine alone
   }
   const all = [here, ...machines.filter((m) => !sameMachine(m, here))];
+  // It runs for weeks and needs no project: standing in one, it kept `vdx take` from moving it (m3, 2026-12-23).
+  try {
+    process.chdir(deps.home);
+  } catch {
+    // no such directory: it stays where it was started
+  }
   return watch(
     {
       here,
@@ -5711,15 +5781,15 @@ export function runAiWatch(deps: AiDeps, passes?: number, detach = false): numbe
       passes,
     },
     {
-      cmux,
+      cmux: deps.cmux ?? runCmux(deps.env),
       local: () => watchedSessionsHere(deps, here),
       remote: (host) => watchedSessionsThere(deps, host, all),
       log: deps.log,
       sleep: deps.sleep,
       now: Date.now,
-      // Beside the cmux tabs' records (tabs.ts): this machine's, not synced.
-      stateFile,
-      pidAlive,
+      stateFile: watchStateFile(deps.home),
+      descriptions: descriptionDir(deps.home),
+      runs: watcherRuns,
       pid: process.pid,
     },
   );

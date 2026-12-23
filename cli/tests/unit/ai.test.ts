@@ -46,6 +46,7 @@ import {
   runAiRemote,
   runAiReport,
   runAiRestore,
+  runAiSessions,
   runAiState,
   runAiTab,
   STATE_OPTION,
@@ -5279,6 +5280,54 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         '⏳ proj@testhost, which this tab showed, is coming back with the agents tmux took down',
       );
       expect(attached).toEqual(['proj@testhost']);
+    });
+
+    // lft, 2026-12-17 (nas-info `restore-silent-when-watcher-died`): cmux and the watcher gone, 12 tabs with them.
+    it('the tabs a dead watcher held: it starts again in cmux, elsewhere the line; a session shown here is not one', () => {
+      agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+      tmux.tryRun(['set-option', '-p', '-t', '=proj@testhost:', '@vdx_topic', '👑 HQ']);
+      const stateFile = path.join(base, '.local', 'state', 'vdx', 'watch.json');
+      const tab = (session: string) => ({ id: `W-${session}`, ref: 'workspace:9', key: `testhost\t${session}\t1` });
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      const state = (pid: number, ...sessions: string[]) =>
+        fs.writeFileSync(
+          stateFile,
+          JSON.stringify({ pid, started: 1, memory: { tabs: sessions.map(tab), unshown: {} } }),
+        );
+      const calls: string[][] = [];
+      const cmux = (args: string[]) => (calls.push(args), { status: 0, out: 'OK workspace:70\n' });
+      const inCmux = { ...deps(), cmux, env: { ...deps().env, CMUX_SURFACE_ID: 'SURF-SELF' } };
+      const gone = '1 tab it held is gone while the sessions run: proj@testhost\n';
+      state(2 ** 30, 'proj@testhost', 'ended@testhost');
+
+      expect(runAiRestore(false, deps())).toBe(EXIT_OK);
+      expect(text()).toContain(gone);
+      expect(text()).toContain('run vdx ai --watch in a cmux tab outside tmux');
+      expect(text()).not.toContain('nothing to bring back');
+      expect(runAiRestore(true, inCmux)).toBe(EXIT_OK);
+      expect(text()).toContain('▶ would start it');
+      expect(calls).toEqual([]);
+      expect(runAiRestore(false, inCmux)).toBe(EXIT_OK);
+      expect(calls.map((c) => c.slice(0, 6))).toEqual([
+        ['workspace', 'create', '--focus', 'false', '--env', 'VDX_WATCH=1'],
+      ]);
+
+      // Shown by a terminal here, or ended: nothing went missing.
+      const nothing = (d: AiDeps) => {
+        logs = [];
+        expect(runAiRestore(false, d)).toBe(EXIT_OK);
+        expect(text()).toContain('nothing to bring back');
+      };
+      const t = Object.create(tmux) as typeof tmux;
+      t.clients = () => [{ session: 'proj@testhost', pid: 7001 }];
+      nothing({ ...deps(), tmux: t, processes: () => [{ pid: 7001, ppid: 1, args: 'tmux attach' }] });
+      state(2 ** 30, 'ended@testhost');
+      nothing(deps());
+
+      // What the watcher of another machine reads: the topic beside the session.
+      const said: string[] = [];
+      expect(runAiSessions({ ...deps(), out: (x) => void said.push(x) })).toBe(EXIT_OK);
+      expect(JSON.parse(said.join(''))).toMatchObject({ sessions: [{ session: 'proj@testhost', topic: '👑 HQ' }] });
     });
 
     it('the other machines of the profile bring back theirs, asked once and never asking back', () => {
