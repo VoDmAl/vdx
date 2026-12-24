@@ -1743,8 +1743,8 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
   разговора по теме, текст рядом — «закрылся, команда поднимет тот же разговор на его машине (добавь --detach)». Шаг,
   закрытый wrap без итога, — `finished`: после п. 2 `.command` поднимет новую сессию, а текст обещает прежний разговор.
   echelon нужно `(.resume_command // .command)` — бриф им с версией до выпуска или тем же днём.
-**Status:** open — код и тесты готовы 2026-12-24 (DL #35, focused-сессия vdx на m3), плагин 0.16.4 со строкой скилла;
-ждёт выпуска CLI 0.86.0 и письма `t23b-program` с версией
+**Status:** resolved — 2026-12-24: DL #35, коммит `2ee8de1`, CLI 0.86.0 (`bf01645`) на m3 и lft, плагин 0.16.4; итог и
+версия — письмами `t23b-program`, бриф echelon о `resume_command`
 
 ## Next actions
 
@@ -2129,11 +2129,16 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
       законченных), `npm run check`; вживую на `t23b-program` с m3 (`--list`, `--list --json`, `--conversation <id>
       --dry-run`): 45 законченных из 51, у остальных `command` равен `resume_command`; плагин 0.16.4 — строка скилла
       `vdx-ai`
-- [ ] Sidetrack #31, выпуск CLI 0.86.0 — владелец, `vdx publish minor` из Терминала m3 после push этой правки —
-      when: слово владельца; check: `npm view @vodmal/vdx-cli version` — 0.86.0. Письмо infra-hq
+- [x] Sidetrack #31, выпуск CLI 0.86.0 — 2026-12-24: выпуск `bf01645`, тег `v0.86.0`, в npm с 21:36Z; m3 и lft —
+      0.86.0 (`npm update -g --prefer-online`, m3, потом lft, эта сессия), установленный `vdx ai '<t23b-program>'
+      --list` на обеих печатает `finished — new work …`; строка **CLI** в `HANDOFF.md`. Было: владелец,
+      `vdx publish minor` из Терминала m3 после push этой правки. Письмо infra-hq
       `vdx-owner-session-beside-step-4-outcome` (2026-12-24 18:12Z): штаб выпуск не держит до шага 4 очереди vdx;
       пока шаг 4 идёт (строка в `vdx ai --list`), `vdx publish` не запускать; сверка дерева штабом — 24.12 21:00Z
-- [ ] Sidetrack #31, после выпуска: `reply` на письмо `t23b-program` `finished-conversation-line` с версией (их
+- [x] 2026-12-24, обе строки с версией ушли: `t23b-program/finished-conversation-line-version` и
+      `echelon/list-json-resume-command-version` (отложенные, ответа не просят); записка себе
+      `sidetrack-31-version-lines` снята. За echelon — правка `BY_TOPIC` в их `runtime/echelon/steps.py`, не наша.
+      Было: Sidetrack #31, после выпуска: `reply` на письмо `t23b-program` `finished-conversation-line` с версией (их
       работа ждёт; до выпуска ушёл промежуточный итог — правка в `main`, строка скилла в плагине 0.16.4); строка
       echelon с версией в цепочку брифа `list-json-resume-command` (их `runtime/echelon/steps.py`, `BY_TOPIC` —
       `(.resume_command // .command)`) — when: 0.86.0 в npm; check: `npm view @vodmal/vdx-cli version
