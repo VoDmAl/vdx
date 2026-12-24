@@ -209,7 +209,10 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 machines are asked first (0.71): if it runs there, or their copy
                 is ahead of this one (Syncthing has not brought it), a terminal
                 is asked "Continue it on <machine> instead? [Y/n]" — Enter goes
-                there; with no terminal nothing starts, and the line names it
+                there; with no terminal nothing starts, and the line names it.
+                One finished with a wrap opens as asked, and a line says first
+                that it was finished, when, and the command of a new session for
+                new work (0.86)
   --restart     restart the running agent in its pane — applies a changed profile;
                 with --new or --conversation, it is replaced by that; with
                 --focused it goes on focused in the conversation it is in, a
@@ -238,7 +241,10 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
   --dry-run     print the plan and the project's running agents; start nothing.
                 Claude Code: the list as well, and what a start without a terminal takes
   --list        Claude Code: the list a plain start shows; ask nothing, start nothing.
-                Under each row, the command that reaches it from here (0.51). In a
+                Under each row, the command that reaches it from here (0.51); under
+                a conversation finished with a wrap — the start of a new session
+                for that work instead: focused on its topic, --new for a plain
+                one (0.86). In a
                 folder that is no project (~) the list shows every tmux session of
                 the machines (0.65): NOT OPEN HERE first — what no terminal at this
                 seat shows — then RUNNING NOW, then OTHER TMUX SESSIONS (a shell, an
@@ -247,7 +253,10 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 --json (0.72): the same rows as one JSON object, for a program:
                 agents (machine, session, conversation, state, mode, by, topic,
                 title, openAt, command) and every conversation nobody runs (id,
-                machine, updated, state, mode, by, topic, title, command); each with
+                machine, updated, state, mode, by, topic, title, finishedAt,
+                command, resume_command — 0.86: resume_command continues that
+                very conversation; command is what to run for work on it, the
+                same line unless state is finished, then a new session); each with
                 lastPersonTurnAt — when you last said something in it (a turn the
                 harness marks yours; the opening prompt of a start an agent made is
                 not) — and lastTurnBy: person, session, or working for an agent mid-turn
@@ -257,7 +266,8 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 a piece of a screen left after tmux fell finds its conversation.
                 Case, punctuation and the screen's line breaks do not count. Pick
                 one as from the list; without a terminal, or with --list or
-                --dry-run, it is printed with the command for each row.
+                --dry-run, it is printed with the command for each row (a
+                finished one: the start of a new session, as in --list).
                 /<phrase> at the list's question searches the same way
   --restore     Claude Code: bring back what a fall took down — a crash of tmux,
                 of cmux or of the machine, a kill-server, a reboot — without a

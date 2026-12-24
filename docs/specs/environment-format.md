@@ -1188,13 +1188,31 @@ CONVERSATIONS NOBODY RUNS · 5 newest of up to 59
 агент — `vdx ai <путь> --conversation <id>` (подключает к нему) на его машине (`vdx
 ai@<машина>` для другой), разговор — то же для продолжения; у HQ-сессии — её `--hq`.
 
+Законченный разговор (wrap, после него ничего не набрано; копия здесь не отстала от другой машины) продолжить не
+предлагается (с 0.86; письмо `t23b-program` `finished-conversation-line`, кристалл `vdx-ai-predictable`, Sidetrack
+#31: HQ-сессия взяла из списка строку закрытого два дня назад разговора и отдала её владельцу для новой работы). Под
+его строкой в `--list` и в `--find` без терминала — не его команда, а старт новой сессии для той же работы с места,
+где сидит человек: `finished — new work on its topic: vdx ai <путь> --focused '<тема>'` у focused-разговора,
+`… in a new session: vdx ai <путь> --new` у простого, `… in the HQ session: vdx ai <путь> --hq` у разговора HQ; внизу
+списка — строка `note`, что его собственная команда лежит в `resume_command` у `--list --json`. В списке с вопросом и
+в панели fzf строка законченного ведёт в него, как прежде: там выбирает человек. Старт без терминала не называет в
+строках `note` законченные разговоры другой машины. `vdx ai <путь> --conversation <id законченного>` открывает его,
+как просили (названный разговор — адрес), и до старта говорит строкой `note: <id> was finished with a wrap on <дата>
+— it opens as asked; new work on its topic goes to a new session: <команда>` — id приходит и мимо списка: из журнала,
+листа дня, письма; о копии, которую опережает другая машина, строки нет.
+
 `--list --json` (с 0.72; письмо echelon `list-owner-last-turn`, лист штабов «Начато, не доведено», кристалл
 `vdx-ai-predictable`, Sidetrack #26) — те же строки одним объектом JSON для программы: `vdx`, `project`, `machine`
 (где шёл список), `seat`, `silent` (машины, что не ответили); `agents` — идущие агенты всех машин (`machine`,
 `session`, `pid`, `conversation`, `state` — `working` | `waiting` | `draft` | `empty` | `finished` | `idle`, `mode` —
 `focused` | `hq` | `intercom` | null, `by`, `topic`, `title`, `openAt`, `command`); `conversations` — все разговоры,
 которые никто не ведёт, как их показывает `a` (`id`, `machine`, `updated`, `state` — `unfinished` | `finished` |
-`left-after-look` | `behind`, `mode` — `focused` | `hq` | null, `by`, `topic`, `title`, `command`). У строк обоих
+`left-after-look` | `behind`, `mode` — `focused` | `hq` | null, `by`, `topic`, `title`, `finishedAt`, `command`,
+`resume_command`). С 0.86 у разговора два поля команды: `resume_command` — продолжить именно этот разговор;
+`command` — что запускать для работы над ним: та же строка, а при `state: finished` — старт новой сессии (`--focused
+'<тема>'`, `--new`, `--hq`); `finishedAt` (ISO) — когда прошёл wrap, null у незаконченного. Программе, которой нужен
+сам разговор (вернуть шаг, закрытый без итога), — `resume_command`; до 0.86 его нет, читать `(.resume_command //
+.command)`. У строк обоих
 видов — `lastPersonTurnAt` (ISO): когда человек последний раз сказал что-то в разговоре — ход, который харнесс метит
 его (`turnOrigin: human`, `queued_command` с `origin.kind: human`), без сводки компакции, `isMeta` и подагентов;
 первый промпт старта, который сделал агент (`@vdx_by`) или письмо (сессия intercom), — не его; транскрипт до этих

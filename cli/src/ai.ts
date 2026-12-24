@@ -3090,6 +3090,15 @@ function conversationContext(
 }
 
 /**
+ * The flags that start a new session for the work a finished conversation was on, in its mode: the HQ session, a
+ * focused one on its topic, a new plain one. A list hands these in place of the line that opens the finished
+ * conversation again (vdx-ai-predictable Sidetrack #31: an HQ took that line off the list for work on its topic).
+ */
+function newWorkFlags(c: { hq: boolean; topic: string | null }): string {
+  return c.hq ? '--hq' : c.topic !== null ? `--focused ${shellQuote(c.topic)}` : '--new';
+}
+
+/**
  * Before a start that names its conversation (`--conversation <id>`) goes on in it here: whether it runs on another
  * machine, or a copy there is ahead of this one — the list's check, for a start that skips the list
  * (vdx-ai-list-owner-findings П. 5, DL #8). The profile's machines and the conversation's own are asked over ssh.
@@ -3623,6 +3632,22 @@ function boardStart(
       ? `vdx ai ${k.rootOn(m)}${as} --conversation ${id}`
       : `vdx ai@${m} ${k.root}${as} --conversation ${id}`;
   };
+  // A finished conversation — wrapped, and its copy here not behind another machine's — is not offered to go on
+  // with: where nobody is asked, its row and its `command` carry the start of a new session for that work, from this
+  // seat (Sidetrack #31). Its own line stays in the picker's panel, for the person who picked the row, and in
+  // `--list --json` as `resume_command`.
+  const done = (c: Conversation) => c.finished && !behind.has(c.id);
+  const newWorkOf = (c: Conversation) => `vdx ai ${k.rootOn(plan.seat)} ${newWorkFlags(c)}`;
+  const offerOf = (p: Pick): string | null => {
+    if (p.kind !== 'conversation' || !done(p.conversation)) return reachOf(p);
+    const c = p.conversation;
+    const what = c.hq
+      ? 'new work in the HQ session'
+      : c.topic !== null
+        ? 'new work on its topic'
+        : 'new work in a new session';
+    return `finished — ${what}: ${newWorkOf(c)}`;
+  };
   // At a terminal the list is a table: titles bold, commands dim, captions cut to its width.
   const look = {
     ...lostWords,
@@ -3648,7 +3673,7 @@ function boardStart(
       restore: mode === 'ask' ? restore : 0,
       restoreWhat: lostWords.what,
       machineIcons,
-      reach: mode === 'print' ? reachOf : undefined,
+      reach: mode === 'print' ? offerOf : undefined,
       ...look,
     });
   const show = (b: Board, to: (line: string) => void) => {
@@ -3684,7 +3709,7 @@ function boardStart(
       machines: choices,
       find: { phrase, searched: files.size, around },
       // Nobody to ask: the command for each row — the conversation's id is not on the row whole.
-      reach: print ? reachOf : undefined,
+      reach: print ? offerOf : undefined,
       restore: print ? 0 : restore,
       restoreWhat: lostWords.what,
       machineIcons,
@@ -3731,6 +3756,7 @@ function boardStart(
         .filter((c) => !isEmpty(c) && !busy.has(c.id))
         .map((c) => {
           const m = machineOf(c);
+          const resume = reachOf({ kind: 'conversation', conversation: c, machine: m });
           return {
             id: c.id,
             machine: m,
@@ -3747,7 +3773,10 @@ function boardStart(
             topic: c.topic,
             title: c.title,
             ...turns(c),
-            command: reachOf({ kind: 'conversation', conversation: c, machine: m }),
+            finishedAt: done(c) ? iso(c.finishedAt) : null,
+            // What to run for work on it: a finished one — a new session; `resume_command` is the conversation itself.
+            command: done(c) ? newWorkOf(c) : resume,
+            resume_command: resume,
           };
         }),
     };
@@ -3795,7 +3824,8 @@ function boardStart(
         );
     }
     for (const c of continuable) {
-      if (c === mineConv) continue;
+      // A finished one is nothing to continue: no line for it (Sidetrack #31).
+      if (c === mineConv || done(c)) continue;
       const m = machineOf(c);
       if (m && sameMachine(m, plan.host)) continue;
       const which = `${c.updated > chosenAt ? 'a newer' : 'another'} conversation ${c.id.slice(0, 8)}`;
@@ -6337,11 +6367,28 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     else if (opts.conversation) {
       // A focused conversation named without --focused goes on as asked, and the line says what it was and how
       // to have it back (vdx-ai-list-owner-findings П. 1: «все настройки будут восстановлены?»).
-      const was = plan.focused
-        ? null
-        : conversationTopic({ env: deps.env, home: deps.home, projectRoot, id: opts.conversation });
+      const named = conversationById({
+        env: deps.env,
+        home: deps.home,
+        projectRoot,
+        id: opts.conversation,
+        wrapSkills,
+      });
+      const was = plan.focused ? null : (named?.topic ?? null);
       // Not on a copy behind another machine's, nor beside the agent that writes it there (DL #8).
       const away = conversationElsewhere(plan, deps, opts.conversation);
+      // A finished one opens as asked — a named conversation is an address — and one line says so first: the id
+      // may have come past the list, from a ledger, a day sheet, a letter (Sidetrack #31). Not of a copy another
+      // machine is ahead of: what was said since is not here.
+      const finishedLine =
+        named?.finished && !away.there
+          ? [
+              `note: ${opts.conversation.slice(0, 8)} was finished with a wrap` +
+                (named.finishedAt ? ` on ${named.finishedAt.toLocaleDateString('sv-SE')}` : '') +
+                ` — it opens as asked; new work${named.hq ? '' : named.topic !== null ? ' on its topic' : ''} goes to a new session: ` +
+                `vdx ai ${shellQuote(projectRoot)} ${newWorkFlags(named)}`,
+            ]
+          : [];
       choice = {
         args: resumeId(opts.conversation),
         ...(away.there
@@ -6358,6 +6405,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
         lines: [
           ...away.notes,
           ...(away.there ? [away.there.why] : []),
+          ...finishedLine,
           ...(was
             ? [
                 `note: ${opts.conversation.slice(0, 8)} was a focused conversation «${clip(was, 60)}» — this start is not focused; ` +

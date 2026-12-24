@@ -104,6 +104,8 @@ export interface Conversation {
    * at most the `!` command it handed over: the conversation is done (vdx-ai-predictable DL #3).
    */
   finished: boolean;
+  /** When that wrap ran, by its entry's clock; null — not finished, or the entry carries no time. */
+  finishedAt?: Date | null;
   /**
    * Left after a look: its last word in the machines' `history.jsonl` is `/clear`, more than a day after
    * anything was typed in it (vdx-ai-predictable Sidetrack #18). Not finished — no wrap ran — and not
@@ -290,6 +292,7 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
   let entrypoint: string | undefined;
   // Where the last wrap ran and the last prompt was typed: an order of entries, not of clocks.
   let wrapAt = -1;
+  let wrapClock: Date | null = null;
   let typedAt = -1;
   // The person's last turn and the session's last word (vdx-ai-predictable Sidetrack #26): entry numbers, and the
   // clock of that turn. A start an agent made gives its opening prompt as the person's: it is passed over once.
@@ -357,7 +360,10 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
       if (!said) continue;
       const command = said.match(COMMAND_RE)?.[1];
       if (command === 'clear' && typed === 0) bornClear = true;
-      else if (command && wraps.has(command)) wrapAt = n;
+      else if (command && wraps.has(command)) {
+        wrapAt = n;
+        wrapClock = clock();
+      }
       // `!` commands, hooks' and channels' texts come tagged; a prompt the person typed does not.
       else if (!command && !said.startsWith('<')) {
         typed++;
@@ -366,7 +372,10 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
       }
     } else if (type === 'assistant') {
       const skill = skillRun(entry);
-      if ((skill && wraps.has(skill)) || closeRun(entry)) wrapAt = n;
+      if ((skill && wraps.has(skill)) || closeRun(entry)) {
+        wrapAt = n;
+        wrapClock = clock();
+      }
     } else if (type === 'ai-title' && title !== undefined) aiTitle = title;
     else if (type === 'last-prompt' && prompt !== undefined) lastPrompt = prompt;
     else if (type === 'attachment') {
@@ -408,6 +417,7 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
     personAt,
     lastBy: personLine < 0 && sessionLine < 0 ? null : sessionLine > personLine ? 'session' : 'person',
     finished: wrapAt > typedAt,
+    finishedAt: wrapAt > typedAt ? wrapClock : null,
     automated: entrypoint?.startsWith('sdk') === true,
   };
 }

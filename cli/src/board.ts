@@ -163,7 +163,10 @@ export interface BoardInput {
    * conversations it read.
    */
   find?: { phrase: string; searched: number; around: Map<string, string> };
-  /** Nobody is asked: under each row the command that reaches it, and no keys. */
+  /**
+   * Nobody is asked: under each row the command that reaches it, and no keys. Under a finished conversation the
+   * caller gives the start of a new session for its work instead (vdx-ai-predictable Sidetrack #31).
+   */
   reach?: (p: Pick) => string | null;
   /** The command that reaches a row, for the picker's panel: the person is asked, and may want it for another terminal. */
   command?: (p: Pick) => string | null;
@@ -582,6 +585,12 @@ export function buildBoard(input: BoardInput): Board {
         ]
       : []),
     ...(input.footnotes ?? []).map((n) => `  note: ${n}`),
+    // Nobody is asked, and a finished row carries the start of a new session, not its own line: where that one is.
+    ...(input.reach && shown.some((c) => c.finished && !input.behind?.has(c.id))
+      ? [
+          '  note: a ✅ finished conversation is not offered to go on with — its own line: resume_command in --list --json',
+        ]
+      : []),
   ];
   const back =
     input.restoreWhat || `bring back ${restore === 1 ? 'the agent' : `the ${restore} agents`} tmux took down`;

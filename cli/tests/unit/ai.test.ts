@@ -1982,6 +1982,118 @@ describe('vdx ai picks the conversation to continue (Claude Code)', () => {
       expect(text()).not.toContain('CONVERSATIONS NOBODY RUNS');
     });
 
+    // t23b-program's HQ, 2026-12-24: asked for a line to work on a topic, it took the nearest row of `vdx ai --list` —
+    // a conversation closed with a wrap two days before — and handed its `--conversation` line to the owner: «эта
+    // сессия завершилась через wrap зачем ты мне ее дал?» (vdx-ai-predictable Sidetrack #31).
+    describe('a finished conversation is not offered to go on with', () => {
+      const wrapAt = '2026-12-22T15:04:05.000Z';
+      const wrapLine = JSON.stringify({ ...JSON.parse(skillLine('vdm:wrap')), timestamp: wrapAt });
+      const three = () => {
+        withWrap();
+        remoteLive = [];
+        // Finished, focused on a topic; finished, plain; unfinished.
+        writeConversation(
+          path.join(home, 'cc'),
+          root,
+          ID.a,
+          [startedOn('lft'), hookLine(topicLine("the owner's step 7")), userLine('work'), wrapLine],
+          5,
+        );
+        writeConversation(path.join(home, 'cc'), root, ID.b, [startedOn('lft'), userLine('work'), wrapLine], 30);
+        conv(ID.c, 'lft', 60);
+      };
+      const onTopic = () => `vdx ai ${shellQuote(root)} --focused ${shellQuote("the owner's step 7")}`;
+
+      it('--list: under its row the start of a new session for that work, not its own line; a note says where that is', () => {
+        three();
+        expect(runAi({ ...opts, path: root, list: true }, deps())).toBe(EXIT_OK);
+        expect(text()).toContain(`       finished — new work on its topic: ${onTopic()}`);
+        expect(text()).toContain(`       finished — new work in a new session: vdx ai ${shellQuote(root)} --new`);
+        expect(text()).not.toContain(`--conversation ${ID.a}`);
+        expect(text()).not.toContain(`--conversation ${ID.b}`);
+        // An unfinished one keeps its line.
+        expect(text()).toContain(`       vdx ai ${shellQuote(root)} --conversation ${ID.c}`);
+        expect(text()).toContain(
+          'note: a ✅ finished conversation is not offered to go on with — its own line: resume_command in --list --json',
+        );
+        expect(runs()).toEqual([]);
+      });
+
+      it('--list with none finished: no such note', () => {
+        withWrap();
+        remoteLive = [];
+        conv(ID.c, 'lft', 60);
+        expect(runAi({ ...opts, path: root, list: true }, deps())).toBe(EXIT_OK);
+        expect(text()).toContain(`       vdx ai ${shellQuote(root)} --conversation ${ID.c}`);
+        expect(text()).not.toContain('resume_command');
+      });
+
+      it('--find with nobody to ask: the same under a finished conversation it found', () => {
+        three();
+        expect(runAi({ ...opts, path: root, find: 'work' }, deps({ interactive: false }))).toBe(EXIT_OK);
+        expect(text()).toContain(`       finished — new work on its topic: ${onTopic()}`);
+        expect(text()).not.toContain(`--conversation ${ID.a}`);
+        expect(text()).not.toContain(`--conversation ${ID.b}`);
+      });
+
+      it('a start with nobody to ask names no finished conversation of another machine to continue there', () => {
+        withWrap();
+        conv(ID.c, 'lft', 60);
+        writeConversation(path.join(home, 'cc'), root, ID.a, [startedOn('m3'), userLine('work'), wrapLine], 5);
+        conv(ID.b, 'm3', 10);
+        expect(runAi({ ...opts, path: root, dryRun: true }, report())).toBe(EXIT_OK);
+        expect(text()).toContain(`resume:   --resume ${ID.c}`);
+        expect(text()).toContain(`continue it there: vdx ai@m3 ${shellQuote(root)} --conversation ${ID.b}`);
+        expect(text()).not.toContain(`--conversation ${ID.a}`);
+      });
+
+      it('--list --json: command starts a new session, resume_command is the conversation itself, finishedAt the wrap', () => {
+        three();
+        expect(runAi({ ...opts, path: root, list: true, json: true }, deps())).toBe(EXIT_OK);
+        const json = JSON.parse(logs.find((l) => l.startsWith('{'))!) as { conversations: Record<string, unknown>[] };
+        expect(
+          json.conversations.map((c) => [c['id'], c['state'], c['finishedAt'], c['command'], c['resume_command']]),
+        ).toEqual([
+          [ID.a, 'finished', wrapAt, onTopic(), `vdx ai ${shellQuote(root)} --focused --conversation ${ID.a}`],
+          [
+            ID.b,
+            'finished',
+            wrapAt,
+            `vdx ai ${shellQuote(root)} --new`,
+            `vdx ai ${shellQuote(root)} --conversation ${ID.b}`,
+          ],
+          [
+            ID.c,
+            'unfinished',
+            null,
+            `vdx ai ${shellQuote(root)} --conversation ${ID.c}`,
+            `vdx ai ${shellQuote(root)} --conversation ${ID.c}`,
+          ],
+        ]);
+      });
+
+      it('--conversation <its id>: opens as asked, and a line says first that it was finished, when, and where new work goes', () => {
+        three();
+        expect(runAi({ ...opts, path: root, conversation: ID.a, focused: true }, deps())).toBe(EXIT_OK);
+        expect(text()).toContain(
+          `note: ${ID.a.slice(0, 8)} was finished with a wrap on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
+            `it opens as asked; new work on its topic goes to a new session: ${onTopic()}`,
+        );
+        expect(runs()).toEqual([`--base --resume ${ID.a}`]);
+        logs = [];
+        expect(runAi({ ...opts, path: root, conversation: ID.b }, deps())).toBe(EXIT_OK);
+        expect(text()).toContain(
+          `note: ${ID.b.slice(0, 8)} was finished with a wrap on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
+            `it opens as asked; new work goes to a new session: vdx ai ${shellQuote(root)} --new`,
+        );
+        // An unfinished one: no such line.
+        logs = [];
+        expect(runAi({ ...opts, path: root, conversation: ID.c }, deps())).toBe(EXIT_OK);
+        expect(text()).not.toContain('was finished with a wrap');
+        expect(runs().slice(1)).toEqual([`--base --resume ${ID.b}`, `--base --resume ${ID.c}`]);
+      });
+    });
+
     // The same check for a start that names its conversation (vdx-ai-list-owner-findings П. 5, DL #8).
     describe('--conversation <id>: not on a copy behind another machine, nor beside the agent writing it there', () => {
       it("m3's copy is ahead: at a terminal Enter continues it there; n starts nothing and names both commands", () => {
