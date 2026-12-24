@@ -97,7 +97,7 @@ Canonical owner-baseline живёт в отдельном репо:
 - `main` под защитой (с 2026-10-18): проверки `cli (node 22)` и `cli (node 24)`
   обязательны для всех, админов тоже; PR не нужен. Прямой `git push` в `main`
   GitHub отклоняет — push только `vdx push`: коммит уходит в `vdx-gate/main`, CI
-  около 1,5 мин, потом тот же коммит в `main` (кристалл `hosting-extension`).
+  около 6,5 мин (замер 20–24.12.2026; в октябре — 1,5), потом тот же коммит в `main` (кристалл `hosting-extension`).
 - Коммит и push агент делает сам: коммит — `git-guard-prepare` (ключ
   `git-guard.assistant` в `.claude/vdm-plugins.json`, commit с 2026-11-22, push
   с 2026-12-02 — слово владельца «публикация это отдельная история»), push —
