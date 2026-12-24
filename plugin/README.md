@@ -119,7 +119,19 @@ session with the topic as its first prompt); edits, commits and letters off the 
 wait for the user's word. A question about the session itself (what next, whether to
 wrap it up) is on the topic, and the 🎯 line answers only a message of the user's, once
 per answer (0.15.6). The model judges; the hook
-only reads the option. In any other session it exits at once.
+only reads the option. In any other session it exits at once. A topic the user gave is
+their first message, and the hook says to read it as content (0.16.5).
+
+An update of claude-code (`brew upgrade`) erases the file a live session runs on, and
+macOS then refuses that session `~/Downloads` and external volumes, for minutes or until a
+restart. `scripts/agent-binary.sh` (0.16.5) looks at the file of the agent's process
+(`lsof`, some tens of ms): on every message of the user's, and when a call comes back with
+`Operation not permitted` or `EPERM` — `PostToolUseFailure` for a call that failed,
+`PostToolUse` of Bash for one whose exit code a pipe hid. The file erased, it tells the
+agent the cause and the restart of this session's mode, to offer the user — `vdx ai
+[--focused|--hq|--intercom] --restart '<root>'`, or, outside tmux and with a vdx older than
+0.59, to exit and run `vdx ai '<root>'`. It restarts nothing itself, nor does the agent
+without the user's yes; a session nobody sits at names it in its report.
 
 In the project's HQ session (`vdx ai --hq`, vdx 0.49+) the `vdx ai --check` line says
 what it is, and the `vdx-ai` skill tells the agent the same.

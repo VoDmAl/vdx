@@ -92,8 +92,7 @@ import { dequeue, enqueue, queued } from '../../src/intercom-queue.ts';
 import type { AgentFact } from '../../src/board.ts';
 import { type CmuxPanel, type CmuxSnapshot, tabRecordDir } from '../../src/tabs.ts';
 import type { PickerAnswer, PickerInput } from '../../src/picker.ts';
-
-const tmpDir = (prefix: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+import { tmpDir } from './tmp.ts';
 
 // Run from a focused or an HQ session, the tests carry its VDX_FOCUSED=1 or VDX_HQ=1 into the
 // agents and tmux servers they start, and a plain start reads as one of those.

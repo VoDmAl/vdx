@@ -457,24 +457,38 @@ t23b-program (не закрывать шаг, где пишет человек) 
 **Status:** сделано в `22489b1`: `DEFAULT_BASELINE`, `cli/rubric/vdx-rubric.yaml`, `mise.toml`, зеркала
 `docs/specs/` — v1.24.0; строка «Сет» в HANDOFF — 22.12 (в `main`, в CLI с 0.86.0).
 
+### #10. Шаги штабов сами не закрываются: справка и список vdx говорят иначе
+
+**Возникло в:** бриф infra-hq, шаг 4 очереди vdx; слово владельца 2026-12-24: «Открывай сессии без auto close я их увиду
+в tmux влкдаке и смогу там им ответить если будут вопросы.» Правило для штабов меняет echelon
+(`echelon/hq-steps-no-auto-close`), скилл `vdx-ai` — плагин 0.16.5.
+**Описание:** 1) справка `vdx ai --close` (`cli/src/index.ts`): «A focused step an HQ started with --detach closes once its
+step is done» — убрать; то же в комментарии `ai.ts` у `--close`. 2) Законченным список считает разговор с wrap или с
+`--close`. Доделанный шаг, который закрыл владелец, останется `unfinished`, и `--list` предложит его продолжить — случай
+`vdx-ai-predictable` Sidetrack #31 с другой стороны. По чему узнать доделанный шаг — не решено: например, итог письмом
+штабу последним делом.
+
+**Status:** open — CLI, следующий выпуск
+
 ## Next actions
 
+- [ ] Sidetrack #10: справка `--close` без «closes once its step is done»; решить, чем доделанный шаг отличается в `--list`
 - [x] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, ♻ и `--restart --new` ставят её заново — `22489b1`,
       тесты красные без правки; (б) живьём на m3 сборкой из дерева (DL #13)
-- [ ] Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3
+- [x] 2026-12-24 на 0.86.0: `agent | vdx@lft %103 lft | 6588292f…`, строка `--check` в транскрипте — Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3
       `tmux display -p -t <панель шага> '#{@vdx_by} #{@vdx_by_session} #{@vdx_opening}'` — `agent <сессия> %N lft <hex>`
 - [x] Sidetrack #8 (в), (г): строка у resume из `stdout`, `@vdx_opening` и хеш в строке `--check` — `22489b1`; живьём на
       m3: хеш совпал с Python, строку читают регулярки echelon и vdx 0.85
-- [ ] Sidetrack #8: итог echelon (`vdx-by-remote-start-and-opening-hash`, `vdx-by-respawn-branch`,
+- [x] 2026-12-24, письма ушли — Sidetrack #8: итог echelon (`vdx-by-remote-start-and-opening-hash`, `vdx-by-respawn-branch`,
       `vdx-by-line-in-resume-stdout`: имена опций, вид строки, версия) и infra-hq (`vdx-by-remote-start-live-1218`: версия)
       — when: выпуск; check: `npm view @vodmal/vdx-cli version`
 - [x] Sidetrack #9: сет v1.24.0 — `DEFAULT_BASELINE`, копия рубрики, манифест vdx, зеркала `docs/specs/` — `22489b1`
 - [x] Sidetrack #9: строка «Сет» в HANDOFF — 22.12: `@v1.24.0` в `main`, в CLI с 0.86.0
-- [ ] DL #13, письмо infra-hq `focused-start-agent-step-same-tree`: итог `reply` с версией; живьём — при шаге агента на
+- [x] 2026-12-24, `--dry-run` на m3 при шаге на lft назвал шаг и причину, письмо ушло — DL #13, письмо infra-hq `focused-start-agent-step-same-tree`: итог `reply` с версией; живьём — при шаге агента на
       lft фокус-старт человека на m3 в том же дереве спрашивает при любой теме — when: 0.86.0 на обеих станциях; check:
       `npm view @vodmal/vdx-cli version`, потом `vdx ai '<дерево>' --focused "<другая тема>" --dry-run` на m3
 - [x] Sidetrack #7: `@vdx_by_session` при старте не человеком — `22489b1`, тест красный без правки
-- [ ] Sidetrack #7: выпуск; итог echelon на
+- [x] 2026-12-24, оба письма ушли — Sidetrack #7: выпуск; итог echelon на
       `step-launcher-address` (версия и форма поля) и t23b-program на `hq-step-closes-itself` (п. 1 — у echelon,
       п. 2 — версия Sidetrack #12 intercom-session-mode)
 

@@ -36,6 +36,9 @@ exit 0
 const contextOf = (stdout: string): string =>
   (JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
 
+const eventOf = (stdout: string): string =>
+  (JSON.parse(stdout) as { hookSpecificOutput: { hookEventName: string } }).hookSpecificOutput.hookEventName;
+
 describe('plugin SessionStart hook', () => {
   let dir: string;
   let bin: string;
@@ -217,6 +220,8 @@ describe('plugin UserPromptSubmit hook: the topic of a focused session', () => {
     // topic; the agent put 🎯 on its own finds and on letters, and twice in one answer.
     expect(text).toContain('a question about this session itself (what next, what is left, whether to wrap it up)');
     expect(text).toContain("The 🎯 line answers a message of the user's, once per answer");
+    // A topic of the user's says what happened, not only what the session is about (focused-topic-hook-budget #1).
+    expect(text).toContain('A topic the user gave is their first message: read it as content');
     expect(text).not.toContain('--new');
     expect(r.stdout).toContain('"hookEventName":"UserPromptSubmit"');
     expect(calls()).toBe('tmux -u display-message -p -t %7 #{@vdx_topic}\n');
@@ -338,5 +343,155 @@ describe('plugin @vdx_state hooks: the state the cmux sidebar shows (vdx-ai-pred
     expect(run('stop', {}, stopInput).status).toBe(0);
     spawnSync('/bin/sleep', ['0.3']);
     expect(calls()).toBe('');
+  });
+});
+
+// The vdx plugin's hook on an agent whose Claude Code file an update erased (agent-binary-replaced).
+const BINARY_HOOK = path.resolve(__dirname, '..', '..', '..', 'plugin', 'scripts', 'agent-binary.sh');
+
+describe('plugin hook: the agent runs on a file an update of claude-code erased (agent-binary-replaced)', () => {
+  let dir: string;
+  let log: string;
+  /**
+   * The hook under a real process named `claude` — a copy of bash — that first does to its own file what
+   * `brew upgrade` does: renames the version's folder to `….upgrading` and erases it (`erase`).
+   */
+  const run = (event: string, input: object, opts: { erase?: boolean; env?: Record<string, string> } = {}) => {
+    const version = path.join(dir, '2.1.1');
+    const command = [
+      ...(opts.erase === false ? [] : [`mv '${version}' '${version}.upgrading'`, `rm '${version}.upgrading/claude'`]),
+      `/bin/sh '${BINARY_HOOK}' ${event}`,
+      'true', // so bash does not exec the hook in its own place
+    ].join('; ');
+    return spawnSync(path.join(dir, 'claude'), ['-c', command], {
+      encoding: 'utf8',
+      input: JSON.stringify(input),
+      env: {
+        PATH: [path.join(dir, 'bin'), path.dirname(process.execPath), '/usr/sbin', '/usr/bin', '/bin'].join(':'),
+        STUB_LOG: log,
+        STUB_VERSION: '0.86.0',
+        CLAUDE_PROJECT_DIR: "/projects/it's mine",
+        TMUX: '/tmp/tmux-501/default,1,0',
+        ...opts.env,
+      },
+    });
+  };
+  const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'go on' };
+  // The forms Claude Code 2.1.355 gives a refusal: a failed call's `error`, and the stdout of a command that went on.
+  const failed = (tool: string, error: string) => ({
+    hook_event_name: 'PostToolUseFailure',
+    tool_name: tool,
+    tool_input: {},
+    error,
+  });
+  const bash = (stdout: string, command = 'ls ~/Downloads | head') => ({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Bash',
+    tool_input: { command },
+    tool_response: { stdout, stderr: '', interrupted: false, isImage: false },
+  });
+
+  const install = () => {
+    fs.rmSync(path.join(dir, '2.1.1.upgrading'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, '2.1.1'));
+    const binary = path.join(dir, '2.1.1', 'claude');
+    fs.copyFileSync('/bin/bash', binary);
+    fs.chmodSync(binary, 0o755);
+    // macOS kills a copy of its own bash until the copy has a signature of its own.
+    if (process.platform === 'darwin') spawnSync('/usr/bin/codesign', ['-f', '-s', '-', binary]);
+    fs.rmSync(path.join(dir, 'claude'), { force: true });
+    fs.symlinkSync(binary, path.join(dir, 'claude'));
+  };
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-binary-hook-')));
+    log = path.join(dir, 'calls.log');
+    fs.mkdirSync(path.join(dir, 'bin'));
+    install();
+    fs.writeFileSync(path.join(dir, 'bin', 'vdx'), '#!/bin/sh\necho "vdx $*" >> "$STUB_LOG"\necho "$STUB_VERSION"\n', {
+      mode: 0o755,
+    });
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('a message: names the erased file and hands over the restart, on the yes of the user', () => {
+    const r = run('prompt', prompt);
+    expect(r.stderr).toBe('');
+    expect(eventOf(r.stdout)).toBe('UserPromptSubmit');
+    const text = contextOf(r.stdout);
+    expect(text).toContain(`${path.join(dir, '2.1.1.upgrading', 'claude')}`);
+    expect(text).toContain('an update of claude-code erased');
+    expect(text).toContain(`\`vdx ai --restart '/projects/it'\\''s mine'\``);
+    expect(text).toContain('Never restart without that yes');
+  });
+
+  it('the file is there: nothing said, on a message or on a refusal', () => {
+    for (const [event, input] of [
+      ['prompt', prompt],
+      ['tool', failed('Read', "EPERM: operation not permitted, open '/x'")],
+    ] as const) {
+      const r = run(event, input, { erase: false });
+      expect(r.status, event).toBe(0);
+      expect(r.stdout + r.stderr, event).toBe('');
+    }
+  });
+
+  it('the restart is the one of the session’s mode', () => {
+    for (const [env, line] of [
+      [{ VDX_FOCUSED: '1' }, 'vdx ai --focused --restart '],
+      [{ VDX_HQ: '1' }, 'vdx ai --hq --restart '],
+      [{ VDX_INTERCOM: '1' }, 'vdx ai --intercom --restart '],
+    ] as const) {
+      expect(contextOf(run('prompt', prompt, { env }).stdout), line).toContain(`\`${line}'/projects/`);
+      install();
+    }
+  });
+
+  it('outside tmux, or with a vdx that restarts another session (before 0.59): the user exits and starts it', () => {
+    const text = contextOf(run('prompt', prompt, { env: { TMUX: '' } }).stdout);
+    expect(text).not.toContain('--restart');
+    expect(text).toContain(`exits this session and runs \`vdx ai '/projects/it'\\''s mine'\``);
+  });
+
+  it('an older vdx: the same way out', () => {
+    expect(contextOf(run('prompt', prompt, { env: { STUB_VERSION: '0.58.0' } }).stdout)).not.toContain('--restart');
+  });
+
+  it('a call refused with EPERM: the cause is the erased file, not the rights of macOS — on the first refusal', () => {
+    const r = run('tool', failed('Bash', 'Exit code 1\nls: /Users/me/Downloads/: Operation not permitted'));
+    expect(r.stderr).toBe('');
+    expect(eventOf(r.stdout)).toBe('PostToolUseFailure');
+    expect(contextOf(r.stdout)).toContain('do not send the user to System Settings');
+    expect(contextOf(r.stdout)).toContain('--restart');
+  });
+
+  it('…and one a pipe hid from the exit code', () => {
+    const r = run('tool', bash('ls: /Users/me/Downloads/: Operation not permitted\n'));
+    expect(eventOf(r.stdout)).toBe('PostToolUse');
+    expect(contextOf(r.stdout)).toContain('do not send the user to System Settings');
+  });
+
+  it('a call that was not refused says nothing: another error, or the words only in the command', () => {
+    const other = run('tool', failed('Bash', 'Exit code 1\nnpm ERR! missing script'));
+    expect(other.stdout + other.stderr).toBe('');
+  });
+
+  it('…the words in the command alone are no refusal', () => {
+    const r = run('tool', bash('src/ai.ts:12\n', 'grep -rl "Operation not permitted" src'));
+    expect(r.stdout + r.stderr).toBe('');
+  });
+
+  it('hooks.json runs it on a message, on Bash and on every failed call, each with a time limit', () => {
+    const file = path.resolve(__dirname, '..', '..', '..', 'plugin', 'hooks', 'hooks.json');
+    type Entry = { matcher?: string; hooks: { command: string; timeout?: number }[] };
+    const { hooks } = JSON.parse(fs.readFileSync(file, 'utf8')) as { hooks: Record<string, Entry[]> };
+    const of = (event: string) =>
+      (hooks[event] ?? []).flatMap((e) =>
+        e.hooks.filter((h) => h.command.includes('agent-binary.sh')).map((h) => [e.matcher, h.command, h.timeout]),
+      );
+    const command = (event: string) => `"\${CLAUDE_PLUGIN_ROOT}"/scripts/agent-binary.sh ${event}`;
+    expect(of('UserPromptSubmit')).toEqual([[undefined, command('prompt'), 5]]);
+    expect(of('PostToolUse')).toEqual([['Bash', command('tool'), 5]]);
+    expect(of('PostToolUseFailure')).toEqual([[undefined, command('tool'), 5]]);
   });
 });

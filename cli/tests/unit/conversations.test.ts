@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
@@ -24,6 +23,7 @@ import {
   writeConversation,
   writeHistory,
 } from './transcripts.ts';
+import { tmpDir } from './tmp.ts';
 import {
   claudeConfigDir,
   claudeTrusts,
@@ -49,8 +49,6 @@ import {
   readConversation,
   runsInProject,
 } from '../../src/conversations.ts';
-
-const tmpDir = (prefix: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
 describe('where Claude Code keeps conversations', () => {
   it('names the project folder by the path, every non-alphanumeric character a dash', () => {

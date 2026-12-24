@@ -371,7 +371,7 @@ attach, — он во вкладке cmux и спросить может), `--gr
       перезапуск наблюдателей владельцем; check: `lsof -a -d cwd -p "$(pgrep -f 'vdx ai --watch$' | head -1)"` — домашний
       каталог; `cmux workspace list --json` во вкладке cmux — `description` у вкладок наблюдателя
 - [ ] Sidetrack #8: группа у вкладок, которые держал `vdx ai`, — около 40 строк и тест
-- [ ] Sidetracks #4–#6: итог nas-info на три письма — версия, что они снимают у себя (`lib/cmux-topics.py`, правка `pid` в
+- [x] 2026-12-24, три письма ушли — Sidetracks #4–#6: итог nas-info на три письма — версия, что они снимают у себя (`lib/cmux-topics.py`, правка `pid` в
       `lib/cmux-watch.sh`) — when: выпуск; check: `npm view @vodmal/vdx-cli version`
 
 - [x] П. 1 — каждая сессия tmux машин `session.machines`, которую не показывает ни одна вкладка cmux, получает свою

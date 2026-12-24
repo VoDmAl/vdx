@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectDirName } from '../../src/conversations.ts';
+import { tmpDir } from './tmp.ts';
 
 const CLI_ROOT = path.resolve(__dirname, '..', '..');
 const BIN = path.join(CLI_ROOT, 'bin', 'vdx.cjs');
@@ -37,7 +38,7 @@ describe('vdx --version', () => {
 // the same way: cut, it would read as a machine with an older vdx.
 describe('vdx ai output through a pipe comes whole', () => {
   it('--report of a project with many transcripts', () => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-pipe-')));
+    const dir = tmpDir('vdx-pipe-');
     try {
       const root = path.join(dir, 'proj');
       fs.mkdirSync(root);
@@ -71,7 +72,7 @@ describe('vdx ai --help and unknown options', () => {
   // A profile whose agent would start for real: without a terminal runAi refuses
   // with "no terminal", so a run that should not have happened shows up as that.
   const env = () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-'));
+    const dir = tmpDir('vdx-cli-');
     const profile = path.join(dir, 'env.yaml');
     fs.writeFileSync(profile, 'schema_version: "0.1"\nagent:\n  command: claude\n');
     return { VDX_HOST: 'zz-self', VDX_ENVIRONMENT: profile };
@@ -144,7 +145,7 @@ describe('vdx ai --help and unknown options', () => {
   }, 20_000); // 3 starts of the CLI
 
   it('--focused <word>: a folder, with no path named, is the path; any other word is the topic', () => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-focused-')));
+    const dir = tmpDir('vdx-cli-focused-');
     const asPath = vdxEnv(env(), 'ai', '--focused', dir, '--dry-run');
     expect(asPath.status).toBe(0);
     expect(asPath.stdout).toContain(`vdx ai — ${dir}\n`);
@@ -194,7 +195,7 @@ describe('every command: --help, unknown options, stray arguments', () => {
     });
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-cmd-'));
+    dir = tmpDir('vdx-cli-cmd-');
     fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"p","scripts":{"test":"echo hi"}}\n');
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -261,7 +262,7 @@ describe('every command: --help, unknown options, stray arguments', () => {
   });
 
   it('gives back the path after a flag that takes no value', () => {
-    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-other-'));
+    const other = tmpDir('vdx-cli-other-');
     fs.writeFileSync(path.join(other, 'package.json'), '{"name":"other"}\n');
     const r = inDir('init', '--force', other);
     expect(r.status).toBe(0);
@@ -281,7 +282,7 @@ describe('vdx ai@host', () => {
   });
 
   it("runs here when the host is this machine's own label", () => {
-    const profile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-')), 'env.yaml');
+    const profile = path.join(tmpDir('vdx-cli-'), 'env.yaml');
     fs.writeFileSync(profile, 'schema_version: "0.1"\nagent:\n  command: claude\n');
     const r = vdxEnv({ VDX_HOST: 'zz-self', VDX_ENVIRONMENT: profile }, 'ai@zz-self', CLI_ROOT, '--dry-run');
     expect(r.status).toBe(0);
@@ -293,7 +294,7 @@ describe('vdx ai@host', () => {
 describe('vdx publish without a terminal', () => {
   it('releases nothing and names the command for the person’s terminal — before any check', () => {
     // A package in an empty directory: past the refusal the pre-flight would ask npm and git.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-cli-publish-'));
+    const dir = tmpDir('vdx-cli-publish-');
     const pkg = '{"name":"p","version":"1.0.0"}\n';
     fs.writeFileSync(path.join(dir, 'package.json'), pkg);
     const r = spawnSync(process.execPath, [BIN, 'publish', 'minor'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' });

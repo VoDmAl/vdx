@@ -613,7 +613,7 @@ t23b-program предлагает признак из транскрипта —
 ## Next actions
 - [x] Sidetrack #12: метка `@vdx_stays` по реплике человека в сессии, поднятой письмом или агентом — `22489b1` (DL #14):
       тесты — `--close` оставляет шаг, где человек написал, хук конца хода ставит метку, побудка и первый промпт — нет
-- [ ] Sidetrack #12: итог с версией — infra-hq строкой (их `reply` ушёл 2026-12-04), t23b-program на
+- [x] 2026-12-24, 0.86.0, письма ушли — Sidetrack #12: итог с версией — infra-hq строкой (их `reply` ушёл 2026-12-04), t23b-program на
       `hq-step-closes-itself`, echelon на `step-launcher-address` — when: выпуск 0.86.0; check:
       `npm view @vodmal/vdx-cli version`
 - [x] DL #13: предел и очередь сессий intercom — 2026-11-19: `cli/src/intercom-queue.ts`, проверка в `runAi`, очередь в

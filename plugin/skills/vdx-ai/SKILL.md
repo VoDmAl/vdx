@@ -46,7 +46,7 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
   is personal and may live in another repository.
 - **This session lacks the profile's flags** (the session-start line says ✗):
   hand the user the command it names. In tmux that is `vdx ai --restart <root>`
-  — **do not run it yourself**: it stops the session you are in, then resumes
+  — **do not run it yourself** without the user's yes: it stops the session you are in, then resumes
   the conversation. Outside tmux vdx cannot reach the session: the user exits
   it and runs `vdx ai <root>`.
 - **A session nobody should wake: `vdx ai --focused`.** The agent, its hooks
@@ -68,7 +68,10 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
   instruction (other agents compare it to route letters), and set it yourself: `vdx ai '<root>' --focused "<topic>"` run in
   your own focused session changes its topic and starts nothing (in a
   session that is not focused it is refused). The same when the user names
-  another topic.
+  another topic. A topic the user gave is their first message, not only a
+  title: read it as content. When it names an event and their next message
+  says the event took place, the outcome is the one the topic names — write it
+  down so and say in one line how you read it; ask only when the two contradict.
 - **A new topic for a session of its own** (vdx 0.49+): hand the user
   `vdx ai '<root>' --focused "<topic>"`, the topic filled in, to paste into a
   terminal: the new session opens with the topic as its first prompt. Do not
@@ -102,12 +105,22 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
   `vdx ai --close --waiting <n>`. If the line says the user started this one and
   it stays, say what was done and wait for the next wake: `--close` there only
   moves the number.
-- **A focused session started for a step** (an HQ's `--focused "<step>" --detach`,
-  vdx 0.56+; from 0.60 the step's instructions go in `--prompt`, the topic is
-  the step's name): when whoever started it asked it to close itself once its outcome
-  went out, say what was done, then `vdx ai --close`. One the user started or
-  joined from a terminal stays: `--close` says so and leaves it. Do not close a
-  focused session nobody asked you to close. Anywhere else `--close` is refused.
+- **A focused session started for a step** (an HQ's or an agent's
+  `--focused "<step>" --detach`, vdx 0.56+; from 0.60 the step's instructions go
+  in `--prompt`, the topic is the step's name) does not close itself: when its
+  work is done, or a question waits for an answer, say so and stay. The user sees
+  the session among their tabs, answers in it and closes it (their word,
+  2026-12-24). Starting a step, do not ask it to close itself. `vdx ai --close`
+  there is for the user's own word to close this session; one they started,
+  joined from a terminal or wrote in (vdx 0.86+) stays even then — `--close`
+  says so. In a session that is neither focused nor intercom it is refused.
+- **«Operation not permitted» on `~/Downloads` or an external volume, in a
+  session that read them before:** most often an update of claude-code erased the
+  file this session runs on, not lost rights. The plugin's hook (0.16.5+) checks
+  it on each message of the user's and on such a refusal, and gives the restart
+  line for this session's mode: offer it to the user and run it only on their yes,
+  as the last thing of the turn — it stops the session. Do not send them to
+  System Settings. No line from the hook — the file is there, look for another cause.
 
 ## Commands
 
@@ -127,7 +140,7 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
 | `vdx ai --intercom [--detach] [path]` | the project's intercom session (vdx 0.36+): letters and wakes go there; every other start leaves it alone |
 | `vdx ai --hq [path]` | the project's HQ session (vdx 0.49+): what comes from outside goes there; `--hq` only narrows the choice — on a plain start's list it is a row whose number attaches to it as it is (vdx 0.52+), Enter and a start without a terminal leave it alone; `--restore` brings it back, `--restart` keeps its conversation, `--new` with it starts a new one; `--conversation <id>` while it runs here in another one opens that conversation next to it as a plain session, the HQ session stays (vdx 0.78+); in a hand (vdx 0.66+) it asks to open the HQ's instead |
 | `vdx ai … --no-input` | no question put, as without a terminal (vdx 0.58+): the safe way, or a refusal naming what would do it — use it when you start a session yourself; `-y`/`--yes` is the user's: vdx answers every question itself (y, Enter) and says so |
-| `vdx ai --close [--waiting <n>]` | inside the intercom session or a focused one (vdx 0.56+): it ends itself (one the user started or attached to from a terminal stays, only the number changes); n — questions to the user still unanswered |
+| `vdx ai --close [--waiting <n>]` | inside the intercom session or a focused one (vdx 0.56+; a step's only on the user's word): it ends itself (one the user started, attached to from a terminal or wrote in stays, only the number changes); n — questions to the user still unanswered |
 | `vdx ai --conversation <id> [path]` | continue this Claude Code conversation: attach to the agent in it, or start one next to the running ones (`vdx ai@<host> … --conversation <id>` — on the machine it belongs to) |
 | `vdx ai@<host> [path]` | the same on another machine over ssh |
 | `vdx ai --help` | flags and exit codes |

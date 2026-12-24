@@ -1746,7 +1746,18 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 **Status:** resolved — 2026-12-24: DL #35, коммит `2ee8de1`, CLI 0.86.0 (`bf01645`) на m3 и lft, плагин 0.16.4; итог и
 версия — письмами `t23b-program`, бриф echelon о `resume_command`
 
+### #32. `vdx ai@<машина> '~/…'` в кавычках: тильда не раскрывается
+
+**Возникло в:** живая проба шага 4 очереди vdx, 2026-12-24, lft → m3
+**Описание:** `vdx ai@m3 '~/AI Projects/<папка>' --focused …` искал `<текущий проект>/~/AI Projects/<папка>` и отказал
+«is not a directory». Кавычки нужны из-за пробела в `AI Projects`, и агенты пишут путь так; `vdx move` и `take` тильду
+раскрывают (`expandHome`, `move-steps.ts`). Нужно то же у пути `vdx ai`, здесь и для `@<машина>`, где дом — той машины.
+
+**Status:** open — CLI
+
 ## Next actions
+
+- [ ] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках
 
 - [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
       своих терминалов (lft — `vdx --version` 0.80.0, m3 — по его слову); строка **CLI** в `HANDOFF.md`

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { listProcesses } from '../../src/ai.ts';
 import {
@@ -18,8 +17,7 @@ import {
   ttyBySurface,
   writeTabRecord,
 } from '../../src/tabs.ts';
-
-const tmpDir = (prefix: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+import { tmpDir } from './tmp.ts';
 
 /**
  * A terminal tab as cmux 0.65.2 writes it (lft, 2026-11-17, `session-com.cmuxterm.app.json`): the panel's `id`

@@ -6,7 +6,7 @@ status: ready
 deferred-until: 2026-12-01
 session-type: short-bug
 created: 2026-11-25
-last-updated: 2026-12-20
+last-updated: 2026-12-24
 relates-to: ["[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -98,11 +98,12 @@ intercom (Next actions).
 «тему без владельца агент ставит заголовком» это не мешает: там её пишет агент. Решить, повторить ли в тексте хука
 `focused-topic.sh`: бюджет этого кристалла.
 
-**Status:** open
+**Status:** done — 2026-12-24, плагин 0.16.5: в скилле — правило целиком, в хуке — одна фраза («A topic the user gave is their
+first message: read it as content, an outcome it names included»), тема в 7 KB по-прежнему в бюджете
 
 ## Next actions
 
-- [ ] Sidetrack #1: фраза в скилле `vdx-ai` (и, если влезает, в хуке), версия плагина, push; итог —
+- [x] 2026-12-24, 0.16.5 — Sidetrack #1: фраза в скилле `vdx-ai` (и, если влезает, в хуке), версия плагина, push; итог —
       `reply vdx-focused-topic-is-owner-words-2026-12-17`
 
 - [x] `plugin/scripts/focused-topic.sh`: тема — один раз, в первой строке; 🎯-строка цитирует её оттуда, длинную —
@@ -114,13 +115,14 @@ intercom (Next actions).
 - [x] Бриф echelon: шаг очереди — короткая тема, план в `--prompt` (DL #2) — `echelon/focused-step-topic-is-the-plan`,
       2026-11-26, их сессия intercom разбужена; ответ (`focused-step-topic-is-the-plan-outcome`): память поправили, `hooks.py:1247` и
       правило в файле очереди — их очередь кода на lft
-- [ ] Второй итог echelon — после их коммита `hooks.py:1247` на `--prompt` ⏰ 2026-12-01 — when: их письмо; check:
+- [x] Второй итог echelon — письма не было, правка есть: их `72b6e8aa` «тема заголовком, план в --prompt (письмо vdx)», сверено 2026-12-24; — после их коммита `hooks.py:1247` на `--prompt` ⏰ 2026-12-01 — when: их письмо; check:
       `/vdm:intercom check`
 - [x] Outcome to `ai-dev-plugins`: что берём — ответ из сессии intercom 2026-11-25
       (`focused-topic-prompt-hook-overflow-outcome`)
 - [x] Итог выпуска — `ai-dev-plugins/focused-topic-hook-budget-released` (2026-11-27, `--reply-to` их
       `focused-topic-prompt-hook-overflow-outcome`), их сессия intercom поднята на m3
-- [ ] Замер после выпуска — выводы хука темы за превью (`tool-results/hook-*-UserPromptSubmit-*` с первой строкой
+- [x] Замер 2026-12-24, транскрипты m3 и lft (Syncthing, одни и те же) с 27.11: за превью — 0, хук темы дошёл целиком 6 582 раза, самый длинный — 2 784 байта; прежние 53 файла уже стёрла уборка Claude Code. Итог ai-dev-plugins — письмом.
+      Было: — выводы хука темы за превью (`tool-results/hook-*-UserPromptSubmit-*` с первой строкой
       темы) в транскриптах m3 и lft за неделю после обновления плагина; итог — ai-dev-plugins ⏰ 2026-12-04
 
 ## References

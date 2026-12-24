@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts'],
+    globalSetup: ['tests/leftovers.ts'],
     // The fixtures sit inside vdx's own clone, and its origin is on GitHub: no test asks the hosting.
     env: { VDX_OFFLINE: '1' },
     // Many tests start real processes — git, the CLI, the plugin's hook, npm. On lft at a
