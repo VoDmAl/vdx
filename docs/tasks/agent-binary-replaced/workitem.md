@@ -150,7 +150,7 @@ macOS отозвала право, и владелец копировал фай
       `brew upgrade claude-code@latest` на станции после выпуска плагина; check: `lsof -a -p <pid> -d txt` у агента до и
       после, транскрипт — тот же разговор
 - [x] Outcome to `nas-info`: принято, кристалл заведён (`claude-binary-replaced-restart-offer-outcome`, 2026-11-20)
-- [ ] Итог nas-info после выпуска плагина: что сделано, версия, ответ на п. 3 — when: выпуск плагина с хуком
+- [x] 2026-12-24, ответом на `agent-binary-replaced-again-1812` — Итог nas-info после выпуска плагина: что сделано, версия, ответ на п. 3 — when: выпуск плагина с хуком
 
 ## References
 
