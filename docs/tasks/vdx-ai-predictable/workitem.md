@@ -2136,7 +2136,11 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 - [ ] Sidetrack #31, после выпуска: `reply` на письмо `t23b-program` `finished-conversation-line` с версией (их
       работа ждёт; до выпуска ушёл промежуточный итог — правка в `main`, строка скилла в плагине 0.16.4); строка
       echelon с версией в цепочку брифа `list-json-resume-command` (их `runtime/echelon/steps.py`, `BY_TOPIC` —
-      `(.resume_command // .command)`) — when: 0.86.0 в npm
+      `(.resume_command // .command)`) — when: 0.86.0 в npm; check: `npm view @vodmal/vdx-cli version
+      --prefer-online`; letter: sidetrack-31-version-lines (себе, на 2026-12-25T15:00Z). Итог `t23b-program` —
+      `t23b-program/finished-conversation-line-outcome`, бриф echelon — `echelon/list-json-resume-command` (оба
+      2026-12-24, бриф отложенный: их работа на нём не стоит). Пробный `vdx publish minor --dry-run` 24.12 после
+      push `2ee8de1`: красный только `npm-auth`
 
 ## References
 
