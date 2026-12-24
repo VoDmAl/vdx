@@ -5,7 +5,7 @@ description: "Чтобы человек знал заранее, что сдел
 status: in-progress
 session-type: prd-prep
 created: 2026-10-30
-last-updated: 2026-12-04
+last-updated: 2026-12-24
 relates-to: ["[[vdx-ai/workitem|vdx-ai]]", "[[focused-topic/workitem|focused-topic]]"]
 ---
 
@@ -1684,6 +1684,36 @@ the last one»), а в терминале голый `vdx ai` может спе�
 подписан; или подпись, что строка — не тема. Форма — решение основной сессии.
 **Status:** open — работа основной сессии, выпуском CLI; срока нет
 
+### #31. Законченный разговор в `vdx ai --list` несёт ту же готовую строку, что незаконченный
+
+**Возникло в:** письмо `t23b-program` `vdx/finished-conversation-line` (2026-12-24 17:52Z, ждёт: «the owner asked for
+the systemic fix today; until it is in vdx, any HQ can hand him a finished session again»); итог им — письмом с версией.
+**Описание** (по письму): 24.12 владелец в сессии штаба `t23b-program` попросил строку для работы над темой («Да это
+сессия отдельная дай bash»). Сессия взяла из `vdx ai . --list` ближайший по теме разговор и отдала его строку; разговор
+был `✅ finished` (закрыт `/vdm:wrap` 22.12). Владелец: «эта сессия завершилась через wrap зачем ты мне ее дал?».
+В списке `finished` и `unfinished` различает одно слово, под обоими — одинаковая строка `--conversation`; в `--json` у
+обоих одно поле `command`. Просят (форма — наша): 1) в `--list` у законченного нет строки продолжения, вместо неё —
+«finished; new work on this topic: `vdx ai '<проект>' --focused "<тема>"`», строка продолжения — под флагом; 2) в
+`--json` при `state: finished` `command` — строка новой сессии, прежняя — в отдельном поле (`resume_command`);
+3) `vdx ai … --conversation <законченный id>` до открытия говорит одной строкой: закончен <дата>, новая работа — в
+новой сессии (id приходит и мимо списка: из журнала, листа дня, письма).
+Сверено по коду (сессия intercom 2026-12-24, `main` `fc8386e`):
+- строка под рядом и поле `command` — одна функция `reachOf` (`cli/src/ai.ts`, ~3605): для разговора всегда
+  `--conversation <id>`, состояние не смотрит; она же — под строками `--find` без терминала (там тот же случай:
+  «где это обсуждали» → строка законченного);
+- `listJson` (`cli/src/ai.ts`, ~3697): `state` и `command` рядом, `command` у `finished` — та же строка;
+- ветка `opts.conversation` старта (`cli/src/ai.ts`, ~6337): строки `note:` — о другой машине и о теме focused; о
+  `finished` — ничего. Строка, не вопрос: названный `--conversation` — адрес (слово владельца 2026-12-02);
+- у законченного разговора без темы (`topic: null`) строке «новая работа» тему взять неоткуда, кроме `title`.
+Кто читает `command` у разговоров (echelon, `main` на lft 24.12):
+- `runtime/echelon/sessions.py` (`entry_line(row.get("command"), …)`) — блок листа «начато и не закончено»: `finished`
+  отсекается раньше (`verdict`), строка законченного туда не попадает — смена поля его не задевает;
+- `runtime/echelon/steps.py` (`BY_TOPIC`, подсказка `echelon step` о шаге, чьей сессии нет): jq печатает `.command`
+  разговора по теме, текст рядом — «закрылся, команда поднимет тот же разговор на его машине (добавь --detach)». Шаг,
+  закрытый wrap без итога, — `finished`: после п. 2 `.command` поднимет новую сессию, а текст обещает прежний разговор.
+  echelon нужно `(.resume_command // .command)` — бриф им с версией до выпуска или тем же днём.
+**Status:** open — работа основной сессии, выпуском CLI; владельцу передан шаг (`intercom step`, 2026-12-24)
+
 ## Next actions
 
 - [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
@@ -2060,6 +2090,11 @@ the last one»), а в терминале голый `vdx ai` может спе�
       `VDX_LIST_S = 45` в `runtime/echelon/moved.py` можно снизить); check: тот же замер на m3 и lft
 - [ ] Sidetrack #30: строка 🎯 в `vdx ai --list` — тема focused-сессии (`topic`), заголовок — отдельно и подписан;
       тест; выпуск; `reply` на письмо echelon `vdx-list-title-not-topic` с версией
+
+- [ ] Sidetrack #31: законченный разговор — без строки продолжения в `vdx ai --list` (и под `--find`), `command` в
+      `--json` — строка новой сессии, прежняя — отдельным полем, строка о `finished` у `--conversation <id>`; тесты;
+      бриф echelon о поле (`runtime/echelon/steps.py`, `BY_TOPIC`); выпуск CLI; `reply` на письмо `t23b-program`
+      `finished-conversation-line` с версией — их работа ждёт (владелец просил исправление 2026-12-24)
 
 ## References
 

@@ -5,7 +5,7 @@ description: "Открывает вкладку cmux для каждой сес�
 status: in-progress
 session-type: other
 created: 2026-11-26
-last-updated: 2026-12-23
+last-updated: 2026-12-24
 relates-to: ["[[restore-after-any-crash/workitem|restore-after-any-crash]]", "[[focused-topic/workitem|focused-topic]]", "[[intercom-session-mode/workitem|intercom-session-mode]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -341,6 +341,19 @@ attach, — он во вкладке cmux и спросить может), `--gr
 
 **Status:** open
 
+### #9. Вкладка наблюдателя на другой машине: `--list` пишет «open on m3 (here), lft» — от второй сессии не отличить
+
+**Возникло в:** письмо infra-hq `vdx/focused-start-agent-step-same-tree` (2026-12-22 14:29Z), раздел «Попутно»; то же —
+в письме t23b-program `vdx/hq-step-closes-itself` (по словам infra-hq). Итог шага 2 очереди vdx (22.12): «не сделано».
+**Описание** (по письму): `vdx ai … --list` пишет «open on m3 (here), lft» и тогда, когда на lft к tmux m3 подключена
+только вкладка наблюдателя (`ssh -t m3 … tmux attach -t '=<дерево>@m3'`, `VDX_AI_SEAT=lft`). 22.12 штаб infra-hq
+отличил вкладку от второй сессии только по `ps` на lft — после запуска шага он сверяет `--list`, чтобы увидеть, не
+открыл ли владелец свою сессию в том же дереве. Это случай против DL #3, п. 8 («вкладка наблюдателя — терминал этого
+места, как любой»): там решали про выбор `vdx ai` у человека, а строку читает агент и спрашивает «сидит ли там
+человек». nas-info 28.11 предлагала отличать вкладку своей меткой места (Next actions, П. 5).
+**Status:** open — решение основной сессии: держать DL #3 п. 8 или дать вкладке наблюдателя свою метку в `--list` и
+`--json`; срока нет
+
 ## Next actions
 
 - [x] Sidetrack #7: выпуск с `PS_MAX_BUFFER` и проходом, который переживает исключение; пакет на m3, потом на lft —
@@ -403,6 +416,9 @@ attach, — он во вкладке cmux и спросить может), `--gr
       when: строка выпуска у владельца; check: `vdx --version` на обеих — вышло в 0.78.0 (`6ccfb74`); на обеих 0.84.0
 - [x] Итог infra-hq одним `reply cmux-watch-tabs-race-forgotten`, в тексте — и `cmux-watch-mirror-no-closed`, и
       `vdx-ai-inside-pane-leaves-shell-session` — 2026-12-20 (`cmux-watch-tabs-race-forgotten-outcome`), все три в архиве
+
+- [ ] Sidetrack #9: вкладка наблюдателя в «open on …» списка `vdx ai` — отличима от терминала человека или нет
+      (случай infra-hq 22.12 против DL #3, п. 8); срока нет
 
 ## References
 
