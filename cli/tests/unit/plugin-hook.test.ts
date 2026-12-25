@@ -311,6 +311,26 @@ describe('plugin @vdx_state hooks: the state the cmux sidebar shows (vdx-ai-pred
     }
   });
 
+  // restore-after-any-crash Sidetrack #7: a claude an agent started from its shell has the pane's TMUX_PANE too.
+  it("in a claude run by another agent's shell it does nothing; under one agent, or above the tmux server, it works", () => {
+    const ps = (rows: string[]) =>
+      fs.writeFileSync(
+        path.join(bin, 'ps'),
+        `#!/bin/sh\nhook=$(/bin/ps -o ppid= -p $$ | tr -d ' ')\ncat <<EOF\n$hook 90 /bin/sh\n${rows.join('\n')}\nEOF\n`,
+        { mode: 0o755 },
+      );
+    const PIDS = ['90 80 /x/Claude Code/claude', '80 70 /bin/zsh'];
+    // The hook asks about its parent: this process.
+    const parent = `${process.pid} 90 node`;
+    ps([parent, ...PIDS, '70 60 claude', '60 1 tmux']);
+    for (const event of ['prompt', 'end', 'stop']) expect(run(event, {}, stopInput).status, event).toBe(0);
+    spawnSync('/bin/sleep', ['0.3']);
+    expect(calls()).toBe('');
+    ps([parent, ...PIDS, '70 60 tmux', '60 1 claude']);
+    run('prompt', {}, stopInput);
+    expect(calls()).toBe('tmux set-option -u -t %7 @vdx_state\n');
+  });
+
   it('the end of a turn computes it again with vdx ai --state, for the conversation the hook names', () => {
     const r = run('stop', {}, stopInput);
     expect(r.status).toBe(0);

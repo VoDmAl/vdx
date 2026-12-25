@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-22
+last-updated: 2026-12-24
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -294,6 +294,21 @@ tmux. Enter на 👑-строке списка в том же случае от
 одну реплику по `@vdx_opening`. Выйдет в CLI 0.86.0; удалённая сторона `vdx ai@` работает на установленном CLI —
 (а) живьём только после выпуска на обеих станциях.
 
+### #14 / 2026-12-24 / Доделанный шаг отмечает себя сам: `vdx ai --done`, отметка — вызов в транскрипте
+
+**Source:** предложение штаба infra-hq (бриф шага 5 очереди vdx), решение агента
+**Basis:** inferred
+**Basis-detail:** слово владельца 2026-12-24 (Sidetrack #10) — вкладку шага закрывает он; форму отметки бриф оставил vdx.
+**Context:** шаг больше не зовёт `--close`, и закрытый владельцем остался бы в `--list` как `unfinished` со строкой
+продолжения.
+**Decision:** `vdx ai --done` в focused-сессии: печатает, что отмечено, ничего не закрывает. Список узнаёт её так же, как
+`--close`, — по вызову Bash в транскрипте (`closeRun`, `cli/src/conversations.ts`); реплика после снимает.
+**Why:** письмо штабу — чужое хранилище и догадка: шаг пишет и промежуточные. Опция tmux исчезает с вкладкой, а вопрос
+возникает после её закрытия; транскрипт остаётся и доезжает до другой машины.
+**Implication:** `state: finished` в `--list --json` и `@vdx_state` получает и живой доделанный шаг — смысл слова тот же,
+что у wrap. `finishedAt` — время вызова. После падения tmux `--restore` возвращает такой шаг пустым местом, как после
+wrap. Строка `note` у `--conversation` — «was finished», без «with a wrap».
+
 ## Sidetracks
 
 ### #3. Пробы в папке vdx оставили отметки у echelon
@@ -468,11 +483,13 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
 `vdx-ai-predictable` Sidetrack #31 с другой стороны. По чему узнать доделанный шаг — не решено: например, итог письмом
 штабу последним делом.
 
-**Status:** open — CLI, следующий выпуск
+**Status:** сделано 2026-12-24 (DL #14), выйдет в 0.87.0
 
 ## Next actions
 
-- [ ] Sidetrack #10: справка `--close` без «closes once its step is done»; решить, чем доделанный шаг отличается в `--list`
+- [x] Sidetrack #10: справка `--close` без «closes once its step is done»; доделанный шаг — `vdx ai --done` — 2026-12-24 (DL #14)
+- [ ] DL #14, после выпуска: `--done` в скилле `vdx-ai` и в брифах шагов (правило для штабов — у echelon); живьём — шаг
+      отметил себя, владелец закрыл вкладку, `--list` пишет `finished` — when: 0.87.0 на m3 и lft; check: `vdx --version`
 - [x] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, ♻ и `--restart --new` ставят её заново — `22489b1`,
       тесты красные без правки; (б) живьём на m3 сборкой из дерева (DL #13)
 - [x] 2026-12-24 на 0.86.0: `agent | vdx@lft %103 lft | 6588292f…`, строка `--check` в транскрипте — Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3

@@ -100,10 +100,6 @@ export function realish(p: string): string {
   }
 }
 
-export function expandHome(p: string, home: string): string {
-  return p.replace(/^~(?=$|\/)/, home);
-}
-
 export function tilde(p: string, home: string): string {
   return p === home || p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p;
 }

@@ -100,8 +100,8 @@ export interface Conversation {
   /** Who spoke last: the person (no answer after their turn) or the session (its turn came after); null — nobody yet. */
   lastBy?: 'person' | 'session' | null;
   /**
-   * A wrap skill (`session.wrap_skills` of the profile) ran, and nothing was typed after it —
-   * at most the `!` command it handed over: the conversation is done (vdx-ai-predictable DL #3).
+   * A wrap skill (`session.wrap_skills` of the profile), a close or `vdx ai --done` ran, and nothing was typed after
+   * it — at most the `!` command it handed over: the conversation is done (vdx-ai-predictable DL #3).
    */
   finished: boolean;
   /** When that wrap ran, by its entry's clock; null — not finished, or the entry carries no time. */
@@ -199,8 +199,11 @@ function skillRun(entry: unknown): string | null {
   return null;
 }
 
-/** `vdx ai … --close`, as a command of its own: a session ending itself (an HQ step, an intercom session). */
-const VDX_CLOSE_RE = /^(?:\w+=\S*\s+)*(?:\S*\/)?vdx\s+ai(?:\s+\S+)*?\s--close(?:\s|$)/;
+/**
+ * `vdx ai … --close`, as a command of its own: a session ending itself (an intercom session); `--done`: a focused one
+ * saying its work is done, its tab left to the person (hq-session-mode DL #14).
+ */
+const VDX_CLOSE_RE = /^(?:\w+=\S*\s+)*(?:\S*\/)?vdx\s+ai(?:\s+\S+)*?\s--(?:close|done)(?:\s|$)/;
 /** `"<…>/intercom.sh" close` or `"$I" close`: an intercom session ending itself through vdm, which runs `vdx ai --close`. */
 const INTERCOM_CLOSE_RE = /^(?:(?:ba)?sh\s+)?["']?(?:[^\s"']*\/)?(?:intercom\.sh|\$\{?\w+\}?)["']?\s+close(?:\s|$)/;
 
@@ -223,8 +226,15 @@ function commandPieces(command: string): string[] {
   return words.split(/\n|&&|\|\||;|\|/).map((s) => s.trim());
 }
 
+function isCloseCommand(command: string): boolean {
+  return commandPieces(command).some((s) => VDX_CLOSE_RE.test(s) || INTERCOM_CLOSE_RE.test(s));
+}
+
+/** A `!` line of the person's, without its tags. */
+const BASH_INPUT_RE = /^<bash-input>([\s\S]*?)<\/bash-input>/;
+
 /**
- * The agent ran a close of its own session in a Bash call. Only a command that starts a piece of the line between
+ * The agent closed its own session, or marked it done, in a Bash call. Only a command that starts a piece of the line between
  * `&&`, `||`, `;` and `|` counts: the text of a brief or a heredoc that names `vdx ai --close` is no close
  * (t23b-program, 2026-11-25: an HQ session's step prompt said how the step ends itself; vdx-ai-list-owner-findings П. 2).
  */
@@ -233,8 +243,7 @@ function closeRun(entry: unknown): boolean {
   if (!Array.isArray(content)) return false;
   for (const p of content as unknown[]) {
     if (at(p, 'type') !== 'tool_use' || at(p, 'name') !== 'Bash') continue;
-    const pieces = commandPieces(str(at(p, 'input', 'command')) ?? '');
-    if (pieces.some((s) => VDX_CLOSE_RE.test(s) || INTERCOM_CLOSE_RE.test(s))) return true;
+    if (isCloseCommand(str(at(p, 'input', 'command')) ?? '')) return true;
   }
   return false;
 }
@@ -316,7 +325,7 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
     if (!turns && isUser) turns = true;
     const isTurn = isUser && !line.includes('"tool_result"');
     const isSkill = wraps.size > 0 && line.includes('"name":"Skill"');
-    const isClose = line.includes('"name":"Bash"') && line.includes('close');
+    const isClose = line.includes('"name":"Bash"') && (line.includes('close') || line.includes('--done'));
     // The session's word: an assistant entry of this conversation, not a subagent's; counted, not read.
     if (line.includes('"type":"assistant"') && !line.includes('"type":"user"') && !line.includes('"isSidechain":true'))
       sessionLine = n;
@@ -361,6 +370,11 @@ export function readConversation(file: string, updated: Date, wrapSkills: readon
       const command = said.match(COMMAND_RE)?.[1];
       if (command === 'clear' && typed === 0) bornClear = true;
       else if (command && wraps.has(command)) {
+        wrapAt = n;
+        wrapClock = clock();
+      }
+      // The person's own `! vdx ai --done` marks the session as the agent's does.
+      else if (isCloseCommand(said.match(BASH_INPUT_RE)?.[1] ?? '')) {
         wrapAt = n;
         wrapClock = clock();
       }

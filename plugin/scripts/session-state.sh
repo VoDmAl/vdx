@@ -9,10 +9,26 @@
 #            prompt yet. A prompt that is not the person's (a wake, a task's notice) is unset too;
 #            the Stop of its turn sets the option back. A `!` line runs no UserPromptSubmit hook;
 #   end    — the session ends: unset it.
-# Prints nothing: a hook's stdout goes to the agent. Outside tmux it does nothing.
+# Prints nothing: a hook's stdout goes to the agent. Outside tmux it does nothing, and in a claude that
+# another agent's shell started in the same pane too: the session's state is that agent's
+# (restore-after-any-crash Sidetrack #7).
 
 [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || exit 0
 command -v tmux >/dev/null 2>&1 || exit 0
+
+# Two agents named claude above this hook, up to the tmux server: a guest's hook. Looked at here, not in
+# `vdx ai --state` below: that runs in the background, with no ancestors left to look at.
+if ps -A -o pid= -o ppid= -o comm= 2>/dev/null | awk -v pid="$PPID" '
+  { p = $1; up[p] = $2; sub(/^ *[0-9]+ +[0-9]+ +/, ""); sub(/.*\//, ""); name[p] = $0 }
+  END {
+    for (hops = 0; pid > 1 && hops < 64 && name[pid] !~ /^tmux/; hops++) {
+      if (name[pid] == "claude") agents++
+      pid = up[pid]
+    }
+    exit !(agents > 1)
+  }'; then
+  exit 0
+fi
 
 case "${1:-}" in
   prompt | end)

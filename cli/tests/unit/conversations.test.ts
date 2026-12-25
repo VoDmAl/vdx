@@ -190,6 +190,23 @@ describe('readConversation', () => {
       expect(closed('vdx ai --close', [userLine('one more thing')])).toBe(false);
     });
 
+    // hq-session-mode Sidetrack #10: a step's tab is the owner's to close; the step says that its work is done.
+    it('finished: a step marked itself with `vdx ai --done`; a message of the person after it takes the mark off', () => {
+      const at = (lines: string[]) => readWith([startedOn('lft'), userLine('work'), ...lines]).finished;
+      const done = bashCallLine(`vdx ai '/Users/vdm/AI Projects/vdx' --done`);
+      expect(at([done])).toBe(true);
+      expect(at([done, replyLine('Done, the outcome is sent.')])).toBe(true);
+      expect(
+        at([done, turnLine('<task-notification>x</task-notification>', '2026-12-24T10:00:00Z', 'task_notification')]),
+      ).toBe(true);
+      expect(at([done, turnLine('а что с lft?', '2026-12-24T10:07:00Z')])).toBe(false);
+      expect(at([done, turnLine('а что с lft?', '2026-12-24T10:07:00Z'), done])).toBe(true);
+      expect(at([bashLine('vdx ai --done')])).toBe(true);
+      // Named in a brief, in a search of the help: no mark.
+      expect(at([bashCallLine(`vdx ai '/p' --focused "Шаг" --prompt "Сделай X; vdx ai --done в конце"`)])).toBe(false);
+      expect(at([bashCallLine('vdx ai --help | grep -- --done')])).toBe(false);
+    });
+
     it('a close named in a brief or a heredoc is no close', () => {
       const closed = (command: string) =>
         readWith([startedOn('lft'), userLine('work'), bashCallLine(command)]).finished;

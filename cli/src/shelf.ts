@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { type Environment, shellQuote } from './ai.ts';
+import { type Environment, expandHome, shellQuote } from './ai.ts';
 import { remoteParts } from './author.ts';
 import {
   finishOwn,
@@ -17,17 +17,7 @@ import {
 import { carryOut, loadProfile, type Planned, profileMachines, projectRootOf, worktreeMain } from './move.ts';
 import { carried, settleDepsOf } from './move-run.ts';
 import type { ShelfSteps } from './move-state.ts';
-import {
-  EXIT_FAILED,
-  EXIT_MOVED,
-  EXIT_USAGE,
-  expandHome,
-  isPart,
-  type MoveDeps,
-  realish,
-  tilde,
-  within,
-} from './move-steps.ts';
+import { EXIT_FAILED, EXIT_MOVED, EXIT_USAGE, isPart, type MoveDeps, realish, tilde, within } from './move-steps.ts';
 import { settle, type Spot } from './settle.ts';
 
 /**

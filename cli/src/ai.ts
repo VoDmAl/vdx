@@ -885,6 +885,11 @@ export function missingArgs(procArgs: string, required: string[]): string[] {
   return required.filter((a) => (/\s/.test(a) ? !procArgs.includes(a) : !tokens.has(a)));
 }
 
+/** A path as a person writes it: `~` is the home also where quotes kept the shell from expanding it. */
+export function expandHome(p: string, home: string): string {
+  return p.replace(/^~(?=$|\/)/, () => home);
+}
+
 /** The git checkout `p` is in (its top), else the directory itself; null when `p` is no directory. */
 export function resolveProjectRoot(p: string): string | null {
   const abs = path.resolve(p);
@@ -2543,7 +2548,11 @@ export function runAiRemote(
   tabToken?: string,
   start: StartMark = startMark(opts, deps),
 ): number {
-  const projectPath = resolveProjectRoot(opts.path) ?? path.resolve(opts.path);
+  // `'~/…'` in quotes names a folder under that machine's home, whatever this one has there (Sidetrack #32): the path
+  // is not followed here — a link of this home may lead to a volume that machine has not.
+  const typed = expandHome(opts.path, deps.home);
+  const projectPath =
+    typed !== opts.path ? path.resolve(typed) : (resolveProjectRoot(opts.path) ?? path.resolve(opts.path));
   const tty = deps.interactive && !opts.detach && !opts.dryRun;
   if (tty && deps.env['TMUX']) return giveWayInTmux(opts, host, projectPath, deps);
   // In cmux the workspace shows the topic of the focused session the vdx there attaches to.
@@ -2821,8 +2830,12 @@ export function runAiState(
 ): number {
   const pane = ownPane(deps.env);
   if (!pane) return EXIT_OK;
-  const projectRoot = resolveProjectRoot(pathArg);
+  const projectRoot = resolveProjectRoot(expandHome(pathArg, deps.home));
   if (!projectRoot) return EXIT_OK;
+  const procs = deps.processes();
+  const own = findOwnAgent(procs, selfPid, 'claude');
+  // The pane's session is the outer agent's, and so is its state (restore-after-any-crash Sidetrack #7).
+  if (own && outerAgent(deps.tmux, procs, own, 'claude')) return EXIT_OK;
   let wrapSkills: readonly string[] = [];
   const profilePath = resolveEnvironmentPath(deps.env, deps.home);
   if (profilePath) {
@@ -2832,11 +2845,7 @@ export function runAiState(
       // a profile that does not load names no wrap skill: finished is never said
     }
   }
-  let id = conversation ?? null;
-  if (!id) {
-    const own = findOwnAgent(deps.processes(), selfPid, 'claude');
-    id = own ? liveConversationId(deps.env, deps.home, own.pid) : null;
-  }
+  const id = conversation ?? (own ? liveConversationId(deps.env, deps.home, own.pid) : null);
   keepState(deps, pane, projectRoot, wrapSkills, id);
   return EXIT_OK;
 }
@@ -4046,9 +4055,10 @@ interface Prepared {
 function prepare(pathArg: string, deps: AiDeps, focused = false, intercom = false, hq = false): Prepared | number {
   const { log } = deps;
 
-  const projectRoot = resolveProjectRoot(pathArg);
+  const typed = expandHome(pathArg, deps.home);
+  const projectRoot = resolveProjectRoot(typed);
   if (!projectRoot) {
-    log(`vdx ai: ${path.resolve(pathArg)} is not a directory`);
+    log(`vdx ai: ${path.resolve(typed)} is not a directory`);
     return EXIT_USAGE;
   }
 
@@ -4288,6 +4298,24 @@ export function findOwnAgent(procs: ProcInfo[], pid: number, command: string): P
 }
 
 /**
+ * The agent in whose tmux pane the agent `own` runs as a guest — a `claude` started from its shell tool; null — `own`
+ * is the pane's. The pane's record, its marks and its state are the outer one's (restore-after-any-crash Sidetrack
+ * #7). A script `claude` that runs the agent as its own child is that agent, not one above it. A tmux server started
+ * under an agent makes its panes' agents nobody's guests.
+ */
+function outerAgent(tmux: Tmux, procs: ProcInfo[], own: ProcInfo, command: string): ProcInfo | null {
+  let inner = own;
+  let outer = findOwnAgent(procs, inner.pid, command);
+  while (outer && inner.ppid === outer.pid && INTERPRETERS.has(path.basename(outer.args.split(/\s+/)[0]!))) {
+    inner = outer;
+    outer = findOwnAgent(procs, inner.pid, command);
+  }
+  if (!outer) return null;
+  const pane = paneOfAgent(tmux, procs, own.pid);
+  return pane && !processTree(procs, pane.panePid).some((p) => p.pid === outer.pid) ? null : outer;
+}
+
+/**
  * What `vdx ai --check` tells a focused session about its topic: the topic on a line of its own —
  * the transcript keeps it for `--focused --conversation` — or that the agent sets it.
  */
@@ -4423,6 +4451,16 @@ export function runAiCheck(
   ];
   const procs = deps.processes();
   const own = findOwnAgent(procs, selfPid, plan.command);
+  const outer = own ? outerAgent(deps.tmux, procs, own, plan.command) : null;
+  if (outer) {
+    // Its environment is the outer agent's too: the mode and the topic said here would go into its own transcript.
+    lines.push(
+      `· this ${plan.command} runs inside another agent's session (pid ${outer.pid}): the tmux pane, its record for ` +
+        `\`vdx ai --restore\`, its topic and its marks are that agent's, and vdx leaves them as they are.`,
+    );
+    deps.out(lines.join('\n') + '\n');
+    return EXIT_OK;
+  }
   if (own && isClaude(plan.command)) {
     keepRecord(
       deps,
@@ -4641,11 +4679,35 @@ export function runAiTab(pathArg: string, deps: AiDeps): number {
 }
 
 /**
+ * `vdx ai --done`: a focused session says that its work is done, and closes nothing — a step's last act, its tab left
+ * to the person (hq-session-mode DL #14). The mark is the call itself in the transcript (conversations.ts `closeRun`),
+ * which Syncthing carries to the other machines; a message typed after it takes it off. Here only the answer.
+ */
+export function runAiDone(pathArg: string, deps: AiDeps, selfPid: number = process.pid): number {
+  const prepared = prepare(pathArg, deps, true);
+  if (typeof prepared === 'number') return prepared;
+  const own = findOwnAgent(deps.processes(), selfPid, prepared.plan.command);
+  if (!own || !isClaude(prepared.plan.command) || !(deps.agentFocused ?? processFocused)(own.pid)) {
+    deps.log(
+      `vdx ai --done: this is not a focused session of Claude Code (\`vdx ai --focused\`)` +
+        `${own ? '' : ` — no ${prepared.plan.command} among the ancestors of this process`}; nothing marked`,
+    );
+    return EXIT_USAGE;
+  }
+  deps.log(
+    '✓ this session is marked finished and stays open: `vdx ai --list` offers a new session for new work, not this ' +
+      'one; a message typed here takes the mark off',
+  );
+  return EXIT_OK;
+}
+
+/**
  * `vdx ai --close [--waiting <n>]`: the intercom session, or a focused one, ends itself — run inside
  * it, by its agent. Only the pane whose agent is this process's own ancestor and carries
  * VDX_INTERCOM=1 or VDX_FOCUSED=1 is closed, a few seconds later; a session the person started or
- * attached to stays (`@vdx_stays`): the command never ends the person's session. A focused one an HQ
- * started with `--detach` for a step closes once its step is done (vdx-ai-predictable Sidetrack #16).
+ * attached to stays (`@vdx_stays`): the command never ends the person's session. A step an HQ started does not
+ * close itself: the owner sees it among the tabs and closes it (2026-12-24, hq-session-mode Sidetrack #10); done,
+ * it says so with `--done`.
  * The project's other tmux sessions here get `@vdx_waiting` = n, the questions to the person still
  * unanswered — the session's tab is about to go; without `--waiting`, none, and the mark is cleared:
  * the last word holds.
@@ -5017,7 +5079,7 @@ function restoreAgents(lost: LostRecord[], deps: AiDeps, dryRun: boolean): Resto
     const short = id?.slice(0, 8);
     const what = !place
       ? `conversation ${short}${c.title ? ` «${c.title.replace(/\s+/g, ' ').trim().slice(0, 50)}»` : ''}`
-      : `a new conversation — ${!c ? 'none to continue' : c.finished ? `${short} was finished with a wrap` : `nothing typed in ${short} since /clear`}`;
+      : `a new conversation — ${!c ? 'none to continue' : c.finished ? `${short} was finished` : `nothing typed in ${short} since /clear`}`;
     const mode = plan.focused
       ? `, focused${topic ? ` «${topic}»` : ''}`
       : plan.hq
@@ -6383,7 +6445,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       const finishedLine =
         named?.finished && !away.there
           ? [
-              `note: ${opts.conversation.slice(0, 8)} was finished with a wrap` +
+              `note: ${opts.conversation.slice(0, 8)} was finished` +
                 (named.finishedAt ? ` on ${named.finishedAt.toLocaleDateString('sv-SE')}` : '') +
                 ` — it opens as asked; new work${named.hq ? '' : named.topic !== null ? ' on its topic' : ''} goes to a new session: ` +
                 `vdx ai ${shellQuote(projectRoot)} ${newWorkFlags(named)}`,

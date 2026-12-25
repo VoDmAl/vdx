@@ -150,7 +150,7 @@ a wrap skill of the profile's `session.wrap_skills` ran and nothing was typed si
 unset — neither. They are the words of the `vdx ai` list and come from the same code.
 With vdx 0.50+ the `vdx ai --check` of `SessionStart` sets it from the transcript — at a
 start, a resume (after `vdx ai --restore` too), a `/clear` and a compact — and
-`scripts/session-state.sh` (0.15.0) keeps it: `stop` runs `vdx ai --state` when a turn
+`scripts/session-state.sh` (0.15.0; silent in a `claude` that another agent's shell started — 0.16.6) keeps it: `stop` runs `vdx ai --state` when a turn
 ends, in the background so the turn does not wait for it; `prompt` unsets it when a
 prompt goes in, and `end` when the session ends. Outside tmux it does nothing.
 

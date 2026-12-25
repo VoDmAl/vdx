@@ -253,6 +253,47 @@ describe('the marks of the cmux sidebar on the list (vdx-ai-predictable Sidetrac
     expect(board([{ ...titled, title: null }]).lines[3]).toBe('→ 1  proj@m3  💤 idle  🎯  search');
   });
 
+  // echelon, 2026-12-05 (letter vdx-list-title-not-topic): an agent copied the words beside 🎯 into `intercom send
+  // --topic`; they were the title, no session had that topic, and the letter lay 40 minutes (Sidetrack #30).
+  describe('nobody is asked: beside 🎯 stands the topic, and a title is named as one', () => {
+    const topic = 'Очередь кода с lft: продолжение с блока передачи 24.11 ~17:20 — первым 58б';
+    const print = (agents: AgentFact[], conversations: Conversation[] = [], extra = {}) =>
+      board(agents, conversations, { reach: () => 'CMD', ...extra }).lines;
+
+    it('the topic on the row, a title that differs under it; at the question the caption stays the title', () => {
+      const a = agent({ focused: true, topic: 'queue of lft', title: 'Очередь кода lft' });
+      expect(print([a]).slice(3, 6)).toEqual([
+        '  1  proj@m3  💤 idle  🎯  queue of lft',
+        '       title, not the topic: Очередь кода lft',
+        '       CMD',
+      ]);
+      expect(board([a]).lines[3]).toBe('→ 1  proj@m3  💤 idle  🎯  Очередь кода lft');
+      const c = conv(ID.b, { topic: 'queue of lft', title: 'Очередь кода lft' });
+      expect(print([], [c]).join('\n')).toMatch(/🎯 {2}queue of lft\n {7}title, not the topic: Очередь кода lft\n/);
+    });
+
+    it('a topic cut on the row stands whole under it, word for word; one of kilobytes is sent to --json', () => {
+      const lines = print([agent({ focused: true, topic, title: null })]);
+      expect(lines[3]).toMatch(/🎯 {2}Очередь кода .*…$/);
+      expect(lines[4]).toBe(`       topic, whole: ${topic}`);
+      // A narrow terminal cuts sooner; a topic that fits has no such line.
+      expect(
+        print([agent({ focused: true, topic: 'a topic of thirty characters..', title: null })], [], { columns: 50 })[4],
+      ).toBe('       topic, whole: a topic of thirty characters..');
+      expect(print([agent({ focused: true, topic: 'short', title: 'short' })])[4]).toBe('       CMD');
+      const long = print([agent({ focused: true, topic: 'слово '.repeat(1000), title: null })]);
+      expect(long[4]).toBe('       the topic is cut above, 5999 characters — whole: topic in --list --json');
+    });
+
+    it('a focused session with no topic says so, its title named; a plain one keeps its title', () => {
+      expect(print([agent({ focused: true })]).slice(3, 5)).toEqual([
+        '  1  proj@m3  💤 idle  🎯  (no topic)',
+        '       title, not the topic: Work',
+      ]);
+      expect(print([agent()])[3]).toBe('  1  proj@m3  💤 idle  Work');
+    });
+  });
+
   // The owner's sign for a session an agent started — the HQ session, a letter (vdx-ai-list-owner-findings DL #4).
   it('🤖 after the mode: an agent started it — a running agent by its pane, a conversation by its start line', () => {
     expect(board([agent({ focused: true, topic: 'step', by: 'hq' })]).lines[3]).toBe(

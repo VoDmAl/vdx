@@ -52,7 +52,7 @@ export function agentState(a: AgentFact): AgentState {
 }
 
 /**
- * What its transcript says of a quiet agent: empty since /clear, or finished with a wrap; null —
+ * What its transcript says of a quiet agent: empty since /clear, or finished (a wrap, --done); null —
  * neither. The same word goes into the tmux option `@vdx_state`, which the cmux sidebar shows
  * (vdx-ai-predictable Sidetrack #4): one definition for the list and the sidebar.
  */
@@ -337,10 +337,47 @@ interface Row {
   icon: string;
   word: string;
   mode: string;
-  /** The title, or the topic of one with no title. */
+  /** The title, or the topic of one with no title. Where nobody is asked, a focused row's is its topic. */
   text: string;
+  /** A focused row where nobody is asked: what goes under it when the caption does not hold it (`topicRow`). */
+  topic?: string | null;
+  title?: string | null;
   /** Which terminal shows it. */
   tail: string;
+}
+
+/** A topic longer than this is not printed whole under its row: one of 6.6 KB has been set. */
+const TOPIC_ROOM = 500;
+
+/**
+ * The caption of a focused row where nobody is asked. An agent reads that list and takes the words beside 🎯 for the
+ * address of a letter — `intercom send --topic`, which compares them whole with the session's topic: with the title
+ * there, a letter lay 40 minutes untaken (echelon, 2026-12-05; vdx-ai-predictable Sidetrack #30).
+ */
+function topicRow(x: { topic: string | null; title: string | null }): {
+  text: string;
+  topic: string | null;
+  title: string | null;
+} {
+  const one = (t: string | null) => t?.replace(/\s+/g, ' ').trim() || null;
+  const topic = one(x.topic);
+  return { text: topic ?? '(no topic)', topic, title: one(x.title) };
+}
+
+/** The lines under a row that `topicRow` made, printed as `line`: the topic a cut left out, a title that differs. */
+function underTopic(r: Row, line: string): string[] {
+  if (r.title === undefined) return [];
+  const cut = r.topic && !line.includes(r.topic);
+  return [
+    ...(cut
+      ? [
+          r.topic!.length > TOPIC_ROOM
+            ? `the topic is cut above, ${r.topic!.length} characters — whole: topic in --list --json`
+            : `topic, whole: ${r.topic}`,
+        ]
+      : []),
+    ...(r.title && r.title !== r.topic ? [`title, not the topic: ${clip(r.title, CAPTION_ROOM)}`] : []),
+  ];
 }
 
 /** A column is as wide as its widest cell — but one cell longer than this does not push the others away. */
@@ -377,6 +414,7 @@ export function buildBoard(input: BoardInput): Board {
       : a.hq
         ? ''
         : [a.title ?? a.topic ?? '', a.focused && !a.topic ? '(no topic)' : ''].filter(Boolean).join(' '),
+    ...(input.reach && a.focused && !a.mail && !a.hq ? topicRow(a) : {}),
     tail: a.mail ? '' : openWord(a, seat),
   });
   const machines = shown.map((c) => input.behind?.get(c.id) ?? input.machineOf(c));
@@ -402,6 +440,7 @@ export function buildBoard(input: BoardInput): Board {
         .join(', '),
       mode: modeIcon({ hq: c.hq, focused: !c.hq && c.topic !== null, by: c.by }),
       text: c.title ?? c.topic ?? '',
+      ...(input.reach && !c.hq && c.topic !== null ? topicRow(c) : {}),
       tail: '',
     };
   };
@@ -489,9 +528,10 @@ export function buildBoard(input: BoardInput): Board {
       const n = r.pick ? rows.indexOf(r.pick) : -1;
       const arrow = n >= 0 && n === enter && !input.reach ? '→' : ' ';
       const number = n >= 0 ? String(n + 1).padStart(numberWidth) : ' '.repeat(numberWidth);
-      out.push(line(r, `${arrow} ${number}  `, input.columns));
+      const printed = line(r, `${arrow} ${number}  `, input.columns);
+      out.push(printed);
       const command = r.pick ? input.reach?.(r.pick) : null;
-      for (const l of [found(r), command]) if (l) out.push(dim(`${under}${l}`));
+      for (const l of [...underTopic(r, printed), found(r), command]) if (l) out.push(dim(`${under}${l}`));
     }
     return out;
   };

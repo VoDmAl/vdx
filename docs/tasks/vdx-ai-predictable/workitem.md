@@ -1119,6 +1119,23 @@ project is running on m3 now (ObsidianVault@m3-hq, idle) … Start a new convers
 **Не сделано, на виду:** идущий агент в состоянии `finished` (панель жива, разговор закрыт wrap) в `--list` несёт
 прежнюю строку подключения — письмо о нём не говорит, а панель после wrap — место (`/clear` в ней начинает новое).
 
+### #36 / 2026-12-24 / Рядом с 🎯 без вопроса — тема, целая или с целой строкой ниже; `~` в пути раскрывает vdx
+
+**Source:** agent
+**Basis:** inferred
+**Basis-detail:** письмо echelon `vdx/vdx-list-title-not-topic` и бриф infra-hq, шаг 5 очереди vdx, форму оставили нам;
+сверка темы — по коду intercom (vdm 2.106.6, `intercom_topic_holder`): строки сравниваются целиком.
+**Context:** Sidetracks #30, #32.
+**Why:** строку без вопроса читает агент и копирует её в `--topic`. Обрезанная тема не находит сессию так же, как
+заголовок, поэтому целая стоит тут же, а не только в `--json`.
+**Implication:** код — `topicRow`, `underTopic` в `cli/src/board.ts`:
+- строка 🎯 в `--list` и в `--find` без терминала: тема; обрезана — ниже `topic, whole: …`; длиннее 500 знаков (тема
+  бывала 6,6 КБ) — длина и отсылка к `topic` в `--list --json`; другой заголовок — `title, not the topic: …`;
+- список с вопросом и панель fzf прежние: там выбирает человек, заголовок короче, тема — в карточке;
+- `--list --json` не изменился: `topic` и `title` там были порознь;
+- `~` раскрывает `prepare` (`expandHome`), с ним `--state` и `--focused '~/…'`; у `vdx ai@<машина>` путь с `~` не
+  проверяется здесь и не идёт по ссылкам этой машины: уходит как `"$HOME"/…`.
+
 ## Sidetracks
 
 ### #1. listConversations читает только 30 файлов, а список об этом молчит
@@ -1713,7 +1730,7 @@ the last one»), а в терминале голый `vdx ai` может спе�
 агента — `a.title ?? a.topic` («One caption: the title, else the topic»): заголовок впереди темы.
 Предложение (письмо): рядом с 🎯 — `topic` (длинная — с «…» и подсказкой `--json`), `title`, если другой, — отдельно и
 подписан; или подпись, что строка — не тема. Форма — решение основной сессии.
-**Status:** open — работа основной сессии, выпуском CLI; срока нет
+**Status:** сделано 2026-12-24 (DL #36), выйдет в 0.87.0; ответ echelon — с версией
 
 ### #31. Законченный разговор в `vdx ai --list` несёт ту же готовую строку, что незаконченный
 
@@ -1753,11 +1770,14 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 «is not a directory». Кавычки нужны из-за пробела в `AI Projects`, и агенты пишут путь так; `vdx move` и `take` тильду
 раскрывают (`expandHome`, `move-steps.ts`). Нужно то же у пути `vdx ai`, здесь и для `@<машина>`, где дом — той машины.
 
-**Status:** open — CLI
+**Status:** сделано 2026-12-24 (DL #36), выйдет в 0.87.0
 
 ## Next actions
 
-- [ ] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках
+- [x] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках — 2026-12-24 (DL #36); вживую с m3:
+      `vdx ai@lft '~/AI Projects/vdx' --list` сборкой из дерева
+- [ ] Sidetracks #30, #32: `reply` echelon на `vdx-list-title-not-topic` с версией; строка «Beside 🎯» в скилле
+      `vdx-ai` — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
 
 - [x] DL #34: CLI 0.80.0 — 2026-12-03: выпуск `d3676cb`, тег `v0.80.0`, в npm с 20:45 UTC; станции обновил владелец из
       своих терминалов (lft — `vdx --version` 0.80.0, m3 — по его слову); строка **CLI** в `HANDOFF.md`
@@ -2131,8 +2151,9 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 - [ ] Sidetrack #29: `vdx ai --list` (и `--json`) не читает каждый транскрипт целиком — 10,8 с на m3 у echelon;
       выпуском CLI, срока нет; после выпуска — строка echelon в цепочку `desk-take-echelon-mcp-yaml-0412` (их
       `VDX_LIST_S = 45` в `runtime/echelon/moved.py` можно снизить); check: тот же замер на m3 и lft
-- [ ] Sidetrack #30: строка 🎯 в `vdx ai --list` — тема focused-сессии (`topic`), заголовок — отдельно и подписан;
-      тест; выпуск; `reply` на письмо echelon `vdx-list-title-not-topic` с версией
+- [x] Sidetrack #30: строка 🎯 в `vdx ai --list` — тема focused-сессии (`topic`), заголовок — отдельно и подписан;
+      тест — 2026-12-24 (DL #36): три теста в `board.test.ts`, без правки падают; на живых данных echelon строка из
+      письма показывает тему. Выпуск и `reply` — пункт выше
 
 - [x] Sidetrack #31: законченный разговор — без строки продолжения в `vdx ai --list` (и под `--find`), `command` в
       `--json` — строка новой сессии, прежняя — отдельным полем, строка о `finished` у `--conversation <id>`; тесты —

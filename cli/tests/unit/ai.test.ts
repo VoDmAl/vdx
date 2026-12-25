@@ -43,6 +43,7 @@ import {
   runAi,
   runAiCheck,
   runAiClose,
+  runAiDone,
   runAiRemote,
   runAiReport,
   runAiRestore,
@@ -77,6 +78,7 @@ import {
   ID,
   bashLine,
   commandLine as slashLine,
+  bashCallLine,
   hookLine,
   promptLine,
   replyLine,
@@ -2075,20 +2077,20 @@ describe('vdx ai picks the conversation to continue (Claude Code)', () => {
         three();
         expect(runAi({ ...opts, path: root, conversation: ID.a, focused: true }, deps())).toBe(EXIT_OK);
         expect(text()).toContain(
-          `note: ${ID.a.slice(0, 8)} was finished with a wrap on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
+          `note: ${ID.a.slice(0, 8)} was finished on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
             `it opens as asked; new work on its topic goes to a new session: ${onTopic()}`,
         );
         expect(runs()).toEqual([`--base --resume ${ID.a}`]);
         logs = [];
         expect(runAi({ ...opts, path: root, conversation: ID.b }, deps())).toBe(EXIT_OK);
         expect(text()).toContain(
-          `note: ${ID.b.slice(0, 8)} was finished with a wrap on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
+          `note: ${ID.b.slice(0, 8)} was finished on ${new Date(wrapAt).toLocaleDateString('sv-SE')} — ` +
             `it opens as asked; new work goes to a new session: vdx ai ${shellQuote(root)} --new`,
         );
         // An unfinished one: no such line.
         logs = [];
         expect(runAi({ ...opts, path: root, conversation: ID.c }, deps())).toBe(EXIT_OK);
-        expect(text()).not.toContain('was finished with a wrap');
+        expect(text()).not.toContain('was finished');
         expect(runs().slice(1)).toEqual([`--base --resume ${ID.b}`, `--base --resume ${ID.c}`]);
       });
     });
@@ -4897,6 +4899,101 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
   /** The hook's environment in the agent's pane: tmux names the pane. */
   const inPane = (pane: ReturnType<typeof agentIn>) => ({ TMUX: `${base}/tmux,1,0`, TMUX_PANE: pane.pane.paneId });
 
+  // A live probe on lft, 2026-12-24: a `claude` started from an agent's shell wrote its own conversation, mode and
+  // folder over the record of the pane (restore-after-any-crash Sidetrack #7).
+  it('a claude started from the agent of the pane leaves its record, state and start marks alone; it is told whose they are', () => {
+    const pane = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+    const id = pane.pane.paneId;
+    tmux.run(['set-option', '-p', '-t', id, '@vdx_by', 'agent']);
+    hook(pane, ID.a, inPane(pane));
+    const file = () => {
+      const dir = path.join(socketDir({}, base, socket), fs.readdirSync(socketDir({}, base, socket))[0]!);
+      return fs.readFileSync(path.join(dir, records()[0]!), 'utf8');
+    };
+    const before = file();
+    expect(before).toContain(ID.a);
+    // The guest: its conversation is wrapped, and its environment is the outer one's.
+    writeConversation(cc(), root, ID.b, [startedOn('testhost'), userLine('x'), skillLine('vdm:wrap')], 0);
+    const d = deps();
+    const said: string[] = [];
+    const guest = {
+      ...d,
+      env: { ...d.env, ...inPane(pane), VDX_FOCUSED: '1' },
+      out: (t: string) => said.push(t),
+      processes: () => [
+        ...listProcesses(),
+        { pid: 999_990, ppid: pane.proc.pid, args: '/bin/zsh -c eval claude -p hi' },
+        { pid: 999_991, ppid: 999_990, args: 'claude -p hi' },
+        { pid: 999_992, ppid: 999_991, args: 'vdx ai --check' },
+      ],
+      lag: () => null,
+    };
+    const code = runAiCheck(root, guest, 999_992, ID.b);
+    expect(file()).toBe(before);
+    expect(stateOf('proj@testhost')).toBe('');
+    expect(code).toBe(EXIT_OK);
+    expect(said.join('')).toContain(`runs inside another agent's session (pid ${pane.proc.pid})`);
+    expect(said.join('')).not.toMatch(/@vdx_by|the topic of this focused session|this session is focused/);
+    expect(runAiState(root, guest, 999_992, ID.b)).toBe(EXIT_OK);
+    expect(stateOf('proj@testhost')).toBe('');
+  });
+
+  it('…a script claude that runs the agent as its child is one agent: its record is written', () => {
+    const pane = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+    const d = deps();
+    const wrapped = {
+      ...d,
+      env: { ...d.env, ...inPane(pane) },
+      out: () => {},
+      processes: () => [
+        ...listProcesses(),
+        { pid: 999_991, ppid: pane.proc.pid, args: '/opt/claude --base' },
+        { pid: 999_992, ppid: 999_991, args: 'vdx ai --check' },
+      ],
+      lag: () => null,
+    };
+    runAiCheck(root, wrapped, 999_992, ID.a);
+    expect(records()).toEqual([`${pane.pane.paneId.slice(1)}.json`]);
+  });
+
+  it('--done marks a focused session finished and closes nothing; any other session is refused', () => {
+    const pane = agentIn('proj@testhost', ID.a, [
+      startedOn('testhost'),
+      hookLine(topicLine('step 5')),
+      userLine('work'),
+    ]);
+    const d = deps();
+    const inside = (focused: boolean) => ({
+      ...d,
+      env: { ...d.env, ...inPane(pane) },
+      agentFocused: () => focused,
+      processes: () => [...listProcesses(), { pid: 999_992, ppid: pane.proc.pid, args: 'vdx ai --done' }],
+    });
+    expect(runAiDone(root, inside(false), 999_992)).toBe(EXIT_USAGE);
+    expect(text()).toContain('not a focused session');
+    logs = [];
+    expect(runAiDone(root, inside(true), 999_992)).toBe(EXIT_OK);
+    expect(text()).toContain('is marked finished and stays open');
+    expect(tmux.hasSession('proj@testhost')).toBe(true);
+    // The call is in the transcript: the turn's end shows it, and the owner closing the tab leaves it finished.
+    const call = bashCallLine(`vdx ai '${root}' --done`);
+    writeConversation(
+      cc(),
+      root,
+      ID.a,
+      [startedOn('testhost'), hookLine(topicLine('step 5')), userLine('work'), call],
+      0,
+    );
+    expect(runAiState(root, inside(true), 999_992, ID.a)).toBe(EXIT_OK);
+    expect(stateOf('proj@testhost')).toBe('finished');
+    tmux.run(['kill-session', '-t', '=proj@testhost']);
+    logs = [];
+    expect(runAi({ ...opts, path: root, list: true }, deps())).toBe(EXIT_OK);
+    expect(text()).toMatch(/✅ finished +🎯 +step 5/);
+    expect(text()).toContain(`finished — new work on its topic: vdx ai ${shellQuote(root)} --focused 'step 5'`);
+    expect(text()).not.toContain(`--conversation ${ID.a}`);
+  });
+
   it('@vdx_state for the cmux sidebar: SessionStart sets empty or finished from the transcript, unsets it for work (Sidetrack #4)', () => {
     const empty = agentIn('proj@testhost', ID.a, [slashLine('clear'), startedOn('testhost')]);
     const wrapped = agentIn('proj@testhost-2', ID.b, [
@@ -5895,6 +5992,31 @@ describe('vdx ai@host', () => {
     expect(termThere('vt100')).toBe('vt100');
   });
 
+  // vdx-ai-predictable Sidetrack #32: agents quote the path for the space in `AI Projects`.
+  it("a quoted '~/…' is the home of the machine the start goes to, not a folder ~ of this one", () => {
+    const sent: string[] = [];
+    const d = {
+      env: {},
+      home: '/h',
+      interactive: false,
+      version: '1.0.0',
+      log: () => {},
+      ssh: (a: string[]) => {
+        sent.push(a.join(' '));
+        return { status: 0, stdout: '' };
+      },
+    } as unknown as AiDeps;
+    expect(runAiRemote({ ...opts, path: '~/AI Projects/x', fresh: true }, 'm3', d, 'lft')).toBe(0);
+    expect(sent[0]).toContain(remotePathWord('/h/AI Projects/x', '/h'));
+    expect(sent[0]).not.toContain('~');
+    // A link under this home is not followed: that machine may have no such volume.
+    const home = tmpDir('vdx-tilde-');
+    fs.mkdirSync(path.join(home, 'volume', 'x'), { recursive: true });
+    fs.symlinkSync(path.join(home, 'volume'), path.join(home, 'AI Projects'));
+    expect(runAiRemote({ ...opts, path: '~/AI Projects/x' }, 'm3', { ...d, home }, 'lft')).toBe(0);
+    expect(sent[1]).toContain(remotePathWord('/h/AI Projects/x', '/h'));
+  });
+
   it('the line before ssh names every flag the vdx there gets (vdx-ai-predictable Sidetrack #10)', () => {
     const said: string[] = [];
     const d = {
@@ -6407,6 +6529,14 @@ describe('vdx ai --check: the session the agent itself runs in', () => {
     expect(text).toContain(path.join(home, 'env.yaml'));
     expect(text).toContain("✓ this session carries the profile's flags (profile conditions met here: echelon-channel)");
     expect(logs).toEqual([]);
+  });
+
+  it("a quoted '~/…' is a folder of the home (vdx-ai-predictable Sidetrack #32)", () => {
+    fs.mkdirSync(path.join(home, 'AI Projects', 'x'), { recursive: true });
+    expect(runAiCheck('~/AI Projects/x', deps(chain('--x')), 40)).toBe(EXIT_DRIFT);
+    expect(logs).toEqual([]);
+    expect(runAiCheck('~/AI Projects/none', deps(chain('--x')), 40)).toBe(EXIT_USAGE);
+    expect(logs.join('')).toContain(`${path.join(home, 'AI Projects', 'none')} is not a directory`);
   });
 
   it('opens with the machine — the line vdx later reads back from the transcript', () => {

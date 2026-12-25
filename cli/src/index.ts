@@ -51,6 +51,7 @@ import {
   runAiState,
   runAiRestore,
   runAiClose,
+  runAiDone,
   runAiTab,
   runAiReport,
   runAiSessions,
@@ -58,6 +59,7 @@ import {
   runAiRemote,
   defaultDeps,
   hostLabel,
+  expandHome,
   normalizeTopic,
   REMOTE_HOST_RE,
   resolveProjectRoot,
@@ -198,11 +200,15 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 inside the intercom session, or a focused one (0.56): it ends
                 itself — its pane closes 2 s later; one you started or attached to
                 from a terminal, or wrote in (0.86), stays, and only the mark
-                changes. A focused step an HQ started with --detach closes once
-                its step is done.
+                changes. A step an HQ started does not close itself: you see it
+                among your tabs and close it; done, it says so with --done.
                 --waiting <n>: n questions to you still unanswered; the
                 project's other tmux sessions here get @vdx_waiting = n (without
                 it the mark is cleared). Anywhere else: refused, nothing closed
+  --done        inside a focused session, as its last act (0.87): its work is done.
+                Nothing closes; --list and the sidebar call it finished, and once
+                its tab is closed the list offers a new session for new work, not
+                this one. A message typed in it after that takes the mark off
   --conversation <id>
                 continue this Claude Code conversation: attach to the agent in
                 it, or start one next to the agents running here. The other
@@ -210,7 +216,7 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 is ahead of this one (Syncthing has not brought it), a terminal
                 is asked "Continue it on <machine> instead? [Y/n]" — Enter goes
                 there; with no terminal nothing starts, and the line names it.
-                One finished with a wrap opens as asked, and a line says first
+                A finished one opens as asked, and a line says first
                 that it was finished, when, and the command of a new session for
                 new work (0.86)
   --restart     restart the running agent in its pane — applies a changed profile;
@@ -241,8 +247,11 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
   --dry-run     print the plan and the project's running agents; start nothing.
                 Claude Code: the list as well, and what a start without a terminal takes
   --list        Claude Code: the list a plain start shows; ask nothing, start nothing.
+                Beside 🎯, the topic of a focused session, the words a letter to
+                it goes by; cut, it stands whole on the line below, and a title
+                that differs on a line of its own (0.87).
                 Under each row, the command that reaches it from here (0.51); under
-                a conversation finished with a wrap — the start of a new session
+                a finished conversation — the start of a new session
                 for that work instead: focused on its topic, --new for a plain
                 one (0.86). In a
                 folder that is no project (~) the list shows every tmux session of
@@ -350,8 +359,8 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 hook says starts. It also sets @vdx_state, as --state does
   --state       for the agent's own session (the vdx plugin's Stop hook): the tmux
                 option @vdx_state of its session — empty (nothing typed since
-                /clear) or finished (a wrap skill of session.wrap_skills ran, and
-                nothing was typed since), from the transcript of the conversation
+                /clear) or finished (a wrap skill of session.wrap_skills, --close
+                or --done ran, and nothing was typed since), from the transcript of the conversation
                 --conversation <id> names; unset when neither. The cmux sidebar
                 shows it. Prints nothing; outside tmux does nothing
   -h, --help    this help
@@ -365,7 +374,7 @@ terminal at your seat shows it — attach to it; none runs, and the newest
 conversation is this machine's and not finished — continue it; the project has
 none — a new one. Otherwise one list: the agents running on every machine (its
 state — working, waiting, a draft in its input line, empty since /clear,
-finished with a wrap skill of session.wrap_skills, idle N days — and which seat's
+finished — a wrap skill of session.wrap_skills, --close or --done — idle N days — and which seat's
 terminal shows it), then the newest conversations nobody runs, unfinished,
 left after a look (/clear more than a day after the last word, 0.57) or
 finished, and how many more there are — each group under its title, its rows in
@@ -737,6 +746,7 @@ place on every machine, or named as half-way with its folders paused (vdx move -
       'check',
       'forget',
       'close',
+      'done',
       'list',
       'json',
       'report',
@@ -1328,6 +1338,17 @@ function cmdAi(opts: ParsedArgs): void {
     exitFlushed(flag === 'watch' ? runAiWatch(deps, undefined, opts.flags.detach === true) : runAiSessions(deps));
     return;
   }
+  if (opts.flags.done === true) {
+    // Inside a focused session, about that session: no other machine, and nothing starts or closes.
+    const others = Object.keys(opts.flags).filter((f) => f !== 'done');
+    if (others.length > 0 || opts.cmd !== 'ai') {
+      process.stderr.write(
+        `vdx ai: --done takes only the project path (not ${opts.cmd !== 'ai' ? opts.cmd : `--${others.join(', --')}`})\n`,
+      );
+      process.exit(2);
+    }
+    process.exit(runAiDone(opts.positionals[0] ?? '.', defaultDeps()));
+  }
   if (opts.flags.close === true || opts.flags.waiting !== undefined) {
     // Run inside the intercom session, about that session: nothing to start, no other machine.
     const others = Object.keys(opts.flags).filter((f) => f !== 'close' && f !== 'waiting');
@@ -1380,7 +1401,8 @@ function cmdAi(opts: ParsedArgs): void {
   let projectPath = opts.positionals[0];
   let topic: string | undefined;
   if (focusedWord !== undefined) {
-    if (projectPath === undefined && resolveProjectRoot(focusedWord) !== null) projectPath = focusedWord;
+    if (projectPath === undefined && resolveProjectRoot(expandHome(focusedWord, os.homedir())) !== null)
+      projectPath = focusedWord;
     else topic = normalizeTopic(focusedWord) || undefined;
   }
   const options = {

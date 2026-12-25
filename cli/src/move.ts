@@ -7,6 +7,7 @@ import {
   loadEnvironment,
   remotePathWord,
   resolveEnvironmentPath,
+  expandHome,
   resolveProjectRoot,
   shellQuote,
 } from './ai.ts';
@@ -35,7 +36,6 @@ import {
   EXIT_MOVED,
   EXIT_REFUSED,
   EXIT_USAGE,
-  expandHome,
   type Going,
   type Machine,
   type MoveDeps,

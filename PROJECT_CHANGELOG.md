@@ -4,6 +4,16 @@
 
 ## 2026-12-24
 
+### `vdx ai`: тема у 🎯 в `--list`, вложенный `claude`, тильда в кавычках, `--done`
+
+`--list` рядом с 🎯 печатает тему, по которой intercom находит сессию; обрезанная стоит целиком строкой ниже, заголовок
+подписан. `claude`, запущенный из оболочки агента, не пишет запись его панели, `@vdx_state` и отметки старта (в хуке
+плагина — с 0.16.6). `'~/…'` в кавычках — дом, у `vdx ai@<машина>` — дом той машины. `vdx ai --done` — шаг отмечает, что
+работа сделана, вкладку закрывает владелец. Выйдет в CLI 0.87.0
+([vdx-ai-predictable](docs/tasks/vdx-ai-predictable/workitem.md) DL #36,
+[restore-after-any-crash](docs/tasks/restore-after-any-crash/workitem.md) DL #11,
+[hq-session-mode](docs/tasks/hq-session-mode/workitem.md) DL #14).
+
 ### Плагин 0.16.5: агент на стёртом файле claude сам называет причину; шаги штабов себя не закрывают
 
 После `brew upgrade claude-code` живой агент остаётся без своего файла, и macOS отказывает ему в `~/Downloads` и внешних
