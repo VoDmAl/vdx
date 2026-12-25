@@ -87,6 +87,10 @@ vdx take --resume [--dry-run]       # the interrupted move, take or shelve of th
 vdx take <project-path>... [--in <group>] [--dry-run]
 vdx shelve <project-path>... [--dry-run]
 
+# A new clone straight onto the shelf, <shelf>/<host>/<group>/<repo>; a clone of the same remote that is there already
+# is named and not cloned again. --take / --in: onto the desk, a link on the shelf; --link: a link in a desk group
+vdx clone <url> [--take] [--in <group>] | [--link <group>] [--dry-run]
+
 # What a command does and takes; nothing runs (ai: also where launch flags live)
 vdx <command> --help
 
@@ -247,6 +251,8 @@ npm run typecheck
 - `src/move-resume.ts` — `--resume`, and what `vdx doctor` says of a move that has not ended
 - `src/trust.ts`      — Claude Code's trust in a folder that moved, on every machine
 - `src/shelf.ts`      — `vdx take` / `vdx shelve`: the desk and the shelf, the clone of a remote, the link's place; the steps on the shelf run on every machine within the pause
+- `src/clone.ts`      — `vdx clone`: cloned beside the shelf, renamed into its place; the clone of the same remote found first
+- `src/clone-guard.ts` — `vdx clone --hook`: a `git clone` past the shelf and the desk, read out of a Bash command, refused
 - `src/own.ts`        — a project's own work beside its clone on the shelf (`<place>.own/`), and back
 - `src/settle.ts`     — whether Syncthing on the machines that write a path has settled on it (scanned, indexes exchanged, nothing needed) — the condition for a step one machine makes there
 - `src/report.ts`     — markdown / JSON output

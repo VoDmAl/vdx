@@ -4418,6 +4418,15 @@ function recordRunning(deps: AiDeps, server: TmuxServer, panes: PaneInfo[], proc
   for (const session of marked) markStays(deps.env, deps.home, server, session);
 }
 
+/** The line of `vdx ai --check`: where a new clone goes; null — the profile names no shelf, or it is not here. */
+function cloneLine(environment: Environment, home: string): string | null {
+  const { shelf, desk } = environment.move ?? {};
+  if (!shelf || !fs.existsSync(expandHome(shelf, home))) return null;
+  return `· a new clone: \`vdx clone <url>\`, not \`git clone\` — onto the shelf, or it names the clone already there${
+    desk ? '; to work in it: `--take [--in <group>]`' : ''
+  }.`;
+}
+
 /**
  * `vdx ai --check`: what an agent should know about how it is launched here,
  * and whether the session it runs in carries the profile's flags. Prints
@@ -4449,6 +4458,8 @@ export function runAiCheck(
       `condition in the profile, not an instruction to type. A project's agent on another machine: ` +
       `\`vdx ai@<machine>\`. More: \`vdx ai --help\`.`,
   ];
+  const clone = cloneLine(prepared.environment, deps.home);
+  if (clone) lines.push(clone);
   const procs = deps.processes();
   const own = findOwnAgent(procs, selfPid, plan.command);
   const outer = own ? outerAgent(deps.tmux, procs, own, plan.command) : null;

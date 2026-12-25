@@ -183,7 +183,21 @@ describe('vdx ai --help and unknown options', () => {
 });
 
 describe('every command: --help, unknown options, stray arguments', () => {
-  const COMMANDS = ['audit', 'init', 'publish', 'push', 'doctor', 'ai', 'up', 'down', 'build', 'test', 'check', 'fix'];
+  const COMMANDS = [
+    'audit',
+    'init',
+    'publish',
+    'push',
+    'doctor',
+    'ai',
+    'clone',
+    'up',
+    'down',
+    'build',
+    'test',
+    'check',
+    'fix',
+  ];
   // A project init would write mise.toml for and a verb would run in: if an
   // argument is misread, the command shows up as a file or as a mise run.
   let dir: string;
@@ -207,6 +221,13 @@ describe('every command: --help, unknown options, stray arguments', () => {
       expect(r.stdout).toContain('vdx <command> --help');
       expect(r.stderr).toBe('');
     }
+  });
+
+  it('a path after a flag that takes none keeps its place: vdx move --dry-run <project> <folder>', () => {
+    fs.writeFileSync(path.join(dir, 'none.yaml'), 'agent: { command: claude }\n');
+    const r = inDir('move', '--dry-run', path.join(dir, 'no-project'), path.join(dir, 'folder'));
+    expect(r.stderr).toContain('no-project: no such folder');
+    expect(r.stderr).not.toContain('/folder: no such folder');
   });
 
   it('names an unknown command', () => {

@@ -65,8 +65,10 @@ import {
   resolveProjectRoot,
   sleepSync,
 } from './ai.ts';
+import { runClone } from './clone.ts';
+import { guardClone } from './clone-guard.ts';
 import { isConversationId } from './conversations.ts';
-import { defaultMoveDeps, runMove } from './move.ts';
+import { defaultMoveDeps, loadProfile, runMove } from './move.ts';
 import { runResume } from './move-resume.ts';
 import { carryApart } from './move-run.ts';
 import type { MoveDeps } from './move-steps.ts';
@@ -82,6 +84,7 @@ const USAGE = `Usage:
   vdx push    [project_path] [--dry-run]                     (default: cwd; through the branch's required checks)
   vdx doctor  [project_path] [--check | --fix] [--format=ansi|markdown|json] [--json]          (default: cwd)
   vdx ai[@host] [project_path] [--new | --conversation <id>] [--focused [<topic>] | --intercom | --hq] [--restart] [--detach] [--dry-run]   (default: cwd; @host: over ssh, in tmux there)
+  vdx clone   <url> [--take] [--in <group>] [--link <group>] [--dry-run]   (a new clone onto the shelf, or the one already there)
   vdx move    <project_path>... <folder> [--dry-run]       (on every machine of the profile, with its Claude Code memory and conversations)
   vdx take    --resume [--dry-run]                          (goes on with a move, take or shelve that was interrupted)
   vdx take    <project_path>... [--in <group>] [--dry-run]  (onto the desk, move.desk; a link stays on the shelf, move.shelf)
@@ -646,6 +649,39 @@ named as half-way with its folders paused; or Syncthing did not settle after the
     bools: ['dry-run', 'resume'],
     positionals: 64,
   },
+  clone: {
+    usage: 'vdx clone <url> [--take] [--in <group>] | [--link <group>] [--dry-run]',
+    help: `Clones a repository straight onto its place on the shelf (move.shelf in your profile):
+<shelf>/<host>/<path from the remote>, each folder spelled as the shelf has it. The
+folder is printed on stdout, the rest goes to stderr: cd "$(vdx clone <url>)".
+
+A clone of the same remote that is on the shelf or the desk already is named — its folder,
+branch, last commit, uncommitted files — and none is made: the address may be ssh or
+https, with .git or without, in any case, by an ssh alias of the host. What it holds may be
+old: git fetch, and git show origin/<branch>:<file> reads the server's version.
+
+git clones beside the shelf, out of Syncthing, and the whole clone is renamed into its
+place: one that broke off leaves nothing under the real name.
+
+  --take        onto the desk (move.desk), for work, with the link on the shelf that vdx
+                take leaves; a clone already on the shelf is not moved — the vdx take
+                command for it is printed (exit 3)
+  --in <group>  --take into a group on the desk: GA, SPACE/limex
+  --link <group>
+                the clone stays on the shelf, and the group on the desk gets a link to it
+  --dry-run     say where it goes, or what is there already; clone nothing
+
+The vdx plugin's hook on Bash (vdx clone --hook, the call on stdin) refuses a git clone past the
+shelf and the desk and names this command; a temporary folder, a hidden one and a folder
+inside a project are left alone, and VDX_CLONE_ANYWHERE=1 before git goes around it.
+
+Exit codes: 0 cloned, or a clone is there already; 2 usage or profile error; 3 refused,
+nothing cloned; 4 git failed (nothing is left of the clone), or a link was not made.
+`,
+    bools: ['take', 'dry-run', 'hook'],
+    values: ['in', 'link'],
+    positionals: 1,
+  },
   take: {
     usage: 'vdx take <project_path>... [--in <group>] [--dry-run] | vdx take --resume [--dry-run]',
     help: `Takes the projects onto the desk — move.desk in your profile, where projects at work
@@ -781,6 +817,8 @@ interface ParsedArgs {
   cmd: string;
   positionals: string[];
   flags: Record<string, string | boolean>;
+  /** How many positional arguments stood before each flag's value: its place among them if the flag takes none. */
+  before?: Record<string, number>;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -788,6 +826,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   const rest = argv.slice(3);
   const positionals: string[] = [];
   const flags: Record<string, string | boolean> = {};
+  const before: Record<string, number> = {};
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a.startsWith('--')) {
@@ -799,6 +838,7 @@ function parseArgs(argv: string[]): ParsedArgs {
         const next = rest[i + 1];
         if (next !== undefined && !next.startsWith('--')) {
           flags[body] = next;
+          before[body] = positionals.length;
           i++;
         } else {
           flags[body] = true;
@@ -808,7 +848,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       positionals.push(a);
     }
   }
-  return { cmd, positionals, flags };
+  return { cmd, positionals, flags, before };
 }
 
 /**
@@ -821,12 +861,13 @@ function checkArgs(name: string, opts: ParsedArgs): ParsedArgs {
   const bools = [...(spec.bools ?? []), 'help'];
   const values = [...(spec.values ?? []), ...(spec.optional ?? [])];
   // parseArgs hands the token after a bare flag to that flag as its value; a
-  // flag that takes none gives it back — it is the path (or `-h`).
+  // flag that takes none gives it back, in its place — it is the path (or `-h`).
   const positionals = [...opts.positionals];
   const flags: Record<string, string | boolean> = {};
+  let back = 0;
   for (const [flag, value] of Object.entries(opts.flags)) {
     if (bools.includes(flag) && typeof value === 'string') {
-      positionals.push(value);
+      positionals.splice((opts.before?.[flag] ?? positionals.length) + back++, 0, value);
       flags[flag] = true;
     } else {
       flags[flag] = value;
@@ -1509,6 +1550,37 @@ function resumeIfAsked(verb: string, opts: ParsedArgs): void {
   process.exit(runResume({ dryRun: opts.flags['dry-run'] === true }, moveDeps()));
 }
 
+function cmdClone(opts: ParsedArgs): void {
+  if (opts.flags['hook'] === true) {
+    // On every `git clone` an agent runs: whatever goes wrong here, the command runs.
+    const environment = loadProfile('clone', moveDeps());
+    const answer =
+      environment && guardClone(fs.readFileSync(0, 'utf8'), environment, { env: process.env, home: os.homedir() });
+    if (answer) process.stdout.write(answer + '\n');
+    return;
+  }
+  const url = opts.positionals[0];
+  if (!url) {
+    process.stderr.write(`vdx clone: name the repository's address\nUsage: ${COMMANDS['clone']!.usage}\n`);
+    process.exit(2);
+  }
+  // Ctrl-C ends git, and vdx goes on to clean up after it: a listener is enough for Node to stay.
+  for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {});
+  const value = (flag: string) => (typeof opts.flags[flag] === 'string' ? opts.flags[flag] : undefined);
+  const { code, path: folder } = runClone(
+    {
+      url,
+      take: opts.flags['take'] === true,
+      group: value('in'),
+      link: value('link'),
+      dryRun: opts.flags['dry-run'] === true,
+    },
+    { ...moveDeps(), git: (args) => spawnSync('git', args, { stdio: ['inherit', 2, 2] }).status ?? 1 },
+  );
+  if (folder) process.stdout.write(folder + '\n');
+  process.exit(code);
+}
+
 function cmdTake(opts: ParsedArgs): void {
   resumeIfAsked('take', opts);
   if (opts.positionals.length < 1) {
@@ -1561,6 +1633,7 @@ else if (parsed.cmd === 'publish') cmdPublish(checkArgs('publish', parsed));
 else if (parsed.cmd === 'push') cmdPush(checkArgs('push', parsed));
 else if (parsed.cmd === 'doctor') cmdDoctor(checkArgs('doctor', parsed));
 else if (parsed.cmd === 'ai' || parsed.cmd.startsWith('ai@')) cmdAi(checkArgs('ai', parsed));
+else if (parsed.cmd === 'clone') cmdClone(checkArgs('clone', parsed));
 else if (parsed.cmd === 'move') cmdMove(checkArgs('move', parsed));
 else if (parsed.cmd === 'take') cmdTake(checkArgs('take', parsed));
 else if (parsed.cmd === 'shelve') cmdShelve(checkArgs('shelve', parsed));

@@ -122,6 +122,8 @@ interface SyncAt {
   folder: string | null;
   /** 0 caught up, 1 changes on the way, 2 not in a Syncthing folder, 3 cannot tell. */
   code: number;
+  /** Its own words for the verdict: a paused folder, one in error, a list of what is on its way it did not get. */
+  why?: string;
 }
 
 interface Peer {
@@ -213,7 +215,8 @@ export function profileMachines(environment: Environment, env: NodeJS.ProcessEnv
   ];
 }
 
-const FIND_CAUGHT_UP = 'c=$(command -v syncthing-caught-up 2>/dev/null) || c="$HOME/.local/bin/syncthing-caught-up"';
+export const FIND_CAUGHT_UP =
+  'c=$(command -v syncthing-caught-up 2>/dev/null) || c="$HOME/.local/bin/syncthing-caught-up"';
 
 /**
  * One script for every machine: its live Claude Code sessions (LIVE_SESSIONS_SCRIPT), its
@@ -291,6 +294,7 @@ function parseCaught(text: string, probe: Probe, moves: Planned[]): void {
   const syncAt = (p: unknown): SyncAt => ({
     folder: str(at(p, 'folder')) ?? null,
     code: VERDICT_CODE[str(at(p, 'verdict')) ?? ''] ?? 3,
+    why: str(at(p, 'detail')),
   });
   // The paths as probeScript gave them: old and new place, then the shelf link's place, if any.
   let k = 0;
@@ -385,10 +389,14 @@ function parseProbe(text: string, moves: Planned[]): Probe {
   return probe;
 }
 
-function caughtUpProblem(code: number | undefined): string | null {
+/** " — <the reason>": without it a paused folder and a busy one read the same (clone-onto-shelf DL #2). */
+const because = (s: SyncAt | undefined): string => (s?.why ? ` — ${s.why}` : '');
+
+function caughtUpProblem(s: SyncAt | undefined): string | null {
+  const code = s?.code;
   if (code === undefined || code === 0 || code === 2) return null;
   if (code === 1) return 'Syncthing still has changes of the folder on the way';
-  if (code === 3) return 'Syncthing cannot tell whether it has caught up with the folder';
+  if (code === 3) return `Syncthing cannot tell whether it has caught up with the folder${because(s)}`;
   return `syncthing-caught-up answered ${code}`;
 }
 
@@ -678,13 +686,16 @@ export function carryOut(
     }
     shelfChecks(mv, i, plan, machines, probes, home, refusals);
     for (const m of movers) {
-      const p = caughtUpProblem(sync(m, i)?.from.code);
+      const p = caughtUpProblem(sync(m, i)?.from);
       if (p) refusals.push(`${mv.name} on ${m.label}: ${p}`);
     }
     for (const m of [...new Set([...movers, ...plan.receivers])]) {
       const code = sync(m, i)?.to.code;
       if (code === 1) refusals.push(`${mv.name} on ${m.label}: Syncthing has something on the way to the new place`);
-      if (code === 3) refusals.push(`${mv.name} on ${m.label}: Syncthing cannot tell about the new place`);
+      if (code === 3)
+        refusals.push(
+          `${mv.name} on ${m.label}: Syncthing cannot tell about the new place ${tilde(mv.to, home)}${because(sync(m, i)?.to)}`,
+        );
     }
     for (const [m, folders] of plan.pause)
       if (!probes.get(m)!.myId)
@@ -1024,7 +1035,7 @@ function shelfChecks(
     if (p.linkTaken.has(i) && !s.dropClone && s.link.path !== mv.from) refusals.push(`${place} is taken on ${m.label}`);
     const at = p.sync.get(i)?.link;
     if (at?.code === 1) refusals.push(`${mv.name} on ${m.label}: Syncthing has something on the way to ${place}`);
-    if (at?.code === 3) refusals.push(`${mv.name} on ${m.label}: Syncthing cannot tell about ${place}`);
+    if (at?.code === 3) refusals.push(`${mv.name} on ${m.label}: Syncthing cannot tell about ${place}${because(at)}`);
     // Paused where the link is made: a link already there needs no pause (a project in its place, its own back).
     if (at?.folder && cur !== s.link.target) plan.pause.set(m, new Set([...(plan.pause.get(m) ?? []), at.folder]));
   }

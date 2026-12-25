@@ -13,10 +13,11 @@ plugin/
 ├── .mcp.json                        # vdx-mcp stdio server (installed, else via npx)
 ├── skills/vdx-discover/SKILL.md     # discover-and-record workflow
 ├── skills/vdx-ai/SKILL.md           # how the agent is launched: vdx ai + profile
-├── hooks/hooks.json                 # SessionStart; UserPromptSubmit; Stop; SessionEnd; PostToolUse on vdx_up
+├── hooks/hooks.json                 # SessionStart; UserPromptSubmit; Stop; SessionEnd; PreToolUse on Bash; PostToolUse on vdx_up
 ├── scripts/session-start.sh         # SessionStart: `vdx ai --check` → agent context
 ├── scripts/focused-topic.sh         # UserPromptSubmit: a focused session's topic with every message
 ├── scripts/session-state.sh         # UserPromptSubmit, Stop, SessionEnd: @vdx_state for the cmux sidebar
+├── scripts/clone-place.sh           # PreToolUse on Bash: a git clone past the shelf and the desk is refused, vdx clone named
 └── scripts/record-success-path.sh   # PostToolUse hook script
 ```
 

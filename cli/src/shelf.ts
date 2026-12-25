@@ -34,7 +34,10 @@ import { settle, type Spot } from './settle.ts';
 /** How deep the shelf is walked for clones and links: host, groups, repo; clones are not walked into. */
 const MAX_DEPTH = 6;
 
-interface Remote {
+/** `<this><machine>-<pid>`: the folder `vdx clone` clones into before the clone takes its place — no clone of the shelf. */
+export const CLONING = '.vdx-clone-';
+
+export interface Remote {
   host: string;
   /** The path on the host, without `.git`. */
   path: string;
@@ -64,7 +67,7 @@ function deskAndShelf(verb: string, environment: Environment, deps: MoveDeps): {
  * Remotes as `<host>/<path>`. A host without a dot is an ssh alias (`stash`, `github`): its HostName from
  * `ssh -G`. A dotted host stays as it is — the ssh config may point it at an address, not a name.
  */
-function remotes(deps: MoveDeps): (url: string) => Remote | null {
+export function remotes(deps: MoveDeps): (url: string) => Remote | null {
   const hosts = new Map<string, string>();
   const real = (host: string): string => {
     if (host.includes('.')) return host;
@@ -76,15 +79,17 @@ function remotes(deps: MoveDeps): (url: string) => Remote | null {
   };
   return (url) => {
     const parts = remoteParts(url.trim());
-    const repoPath = parts.path.replace(/^\/+/, '');
+    const web = /^https?:\/\//i.test(url.trim());
+    // Bitbucket Server's https address has the same group and repo under /scm/.
+    const repoPath = parts.path.replace(/^\/+/, '').replace(web ? /^scm\/(?=[^/]+\/[^/]+$)/i : /^$/, '');
     if (!parts.host || !repoPath) return null;
-    const host = /^https?:\/\//i.test(url.trim()) ? parts.host : real(parts.host);
+    const host = web ? parts.host : real(parts.host);
     return { host, path: repoPath, key: `${host}/${repoPath}`.toLowerCase() };
   };
 }
 
 /** `remote.origin.url` from a repository's `.git/config`; null — none, or `.git` is not a folder. */
-function originOf(repo: string): string | null {
+export function originOf(repo: string): string | null {
   let text: string;
   try {
     text = fs.readFileSync(path.join(repo, '.git', 'config'), 'utf8');
@@ -111,7 +116,7 @@ function projectOrigin(root: string, deps: MoveDeps): string | null {
 }
 
 /** The shelf's clones (with their origin) and links; a clone is not walked into, nor what keeps a project's own. */
-function scanShelf(shelf: string, keyOf: (url: string) => Remote | null): ShelfScan {
+export function scanShelf(shelf: string, keyOf: (url: string) => Remote | null): ShelfScan {
   const out: ShelfScan = { clones: [], links: [] };
   const walk = (dir: string, depth: number) => {
     let entries: fs.Dirent[];
@@ -122,6 +127,7 @@ function scanShelf(shelf: string, keyOf: (url: string) => Remote | null): ShelfS
     }
     for (const e of entries) {
       if (e.name === '.git' || e.name.startsWith('.st') || e.name.endsWith(OWN_SUFFIX) || isPart(e.name)) continue;
+      if (e.name.startsWith(CLONING)) continue;
       const p = path.join(dir, e.name);
       if (e.isSymbolicLink()) {
         try {
@@ -145,7 +151,7 @@ function scanShelf(shelf: string, keyOf: (url: string) => Remote | null): ShelfS
 }
 
 /** `<shelf>/<host>/<path>`, each part spelled as a folder already there spells it (the volume may ignore case). */
-function placeFor(shelf: string, remote: Remote): string {
+export function placeFor(shelf: string, remote: Remote): string {
   let at = shelf;
   for (const part of [remote.host, ...remote.path.split('/').filter(Boolean)]) {
     let name = part;
@@ -160,7 +166,7 @@ function placeFor(shelf: string, remote: Remote): string {
 }
 
 /** Where a link leads, its existing part resolved through links. */
-function linkLeadsTo(link: { path: string; target: string }): string {
+export function linkLeadsTo(link: { path: string; target: string }): string {
   return realish(path.resolve(path.dirname(link.path), link.target));
 }
 
@@ -280,7 +286,7 @@ export function deskLinkNotes(root: string, environment: Environment, deps: Move
     );
 }
 
-function badGroup(group: string): boolean {
+export function badGroup(group: string): boolean {
   return group.trim() === '' || path.isAbsolute(group) || group.split('/').includes('..');
 }
 

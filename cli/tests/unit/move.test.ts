@@ -674,6 +674,20 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
     expect(logs.join('\n')).toContain('beside it, and not brought back: 2026-10-27 second checkout proj in proj.own/');
   });
 
+  it('shelve of a second checkout, Syncthing cannot tell about its clone: refused with the reason it gives', () => {
+    secondClone();
+    // The refusal of 2026-12-07 (infra-hq new-clone-onto-shelf) named no reason: a paused folder read as any other.
+    setSync(m3, (c) => (c.toCode = 3));
+    setSync(m3, (c) => (c.why = 'папка на паузе: Syncthing её сейчас не синхронизирует'));
+    expect(shelve([projDir(here)], true)).toBe(EXIT_REFUSED);
+    expect(logs.join('\n')).toContain(
+      '✗ proj on m3: Syncthing cannot tell about the new place ~/Working/repos/example.com/grp/proj — папка на паузе: Syncthing её сейчас не синхронизирует',
+    );
+    setSync(m3, (c) => (c.toCode = 0));
+    logs.length = 0;
+    expect(shelve([projDir(here)], true)).toBe(EXIT_MOVED);
+  });
+
   it('shelve of a second checkout that does not happen: its work back in it, nothing left in the clone or beside it', () => {
     secondClone();
     const root = projDir(here);

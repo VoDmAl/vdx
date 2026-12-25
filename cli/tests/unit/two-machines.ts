@@ -39,6 +39,8 @@ interface SyncConfig {
   /** For the old path (odd arguments) and the new one (even). */
   code: number;
   toCode?: number;
+  /** Its words for a verdict that is not `caught-up` (`detail` of the real one). */
+  why?: string;
 }
 const syncConfig = (home: string): SyncConfig =>
   JSON.parse(fs.readFileSync(path.join(bin(home), 'sync.json'), 'utf8')) as SyncConfig;
@@ -95,7 +97,8 @@ const verdict = ['caught-up', 'incoming', 'outside', 'unknown'];
 const paths = process.argv.slice(2).filter((a) => a !== '--json').map((p, k) => {
   const f = Object.entries(c.folders).find(([, v]) => p === v.path || p.startsWith(v.path + '/'));
   if (!f) return { path: p, verdict: 'outside' };
-  return { path: p, verdict: verdict[k % 2 === 0 ? c.code : (c.toCode ?? 0)], folder: f[0] };
+  const v = verdict[k % 2 === 0 ? c.code : (c.toCode ?? 0)];
+  return { path: p, verdict: v, folder: f[0], detail: v === 'caught-up' ? '' : (c.why ?? '') };
 });
 const folders = {};
 for (const p of paths) if (p.folder) folders[p.folder] = { label: p.folder, peers: c.folders[p.folder].peers };
@@ -249,7 +252,8 @@ export const move = (over: Partial<MoveDeps> = {}, dryRun = false) =>
 
 export function setUp(): void {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vdx-move-')));
-  fs.writeFileSync(path.join(base, 'gitconfig'), '');
+  // git's own upkeep after a commit runs in the background: its maintenance.lock came into a tree compared later.
+  fs.writeFileSync(path.join(base, 'gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n');
   process.env['GIT_CONFIG_GLOBAL'] = path.join(base, 'gitconfig');
   process.env['GIT_CONFIG_NOSYSTEM'] = '1';
   here = path.join(base, 'here');

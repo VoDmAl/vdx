@@ -31,6 +31,7 @@ vdx запускает. Такого `node` нет — ошибка называ
 | `vdx push` | `gate.ts` |
 | `vdx ai[@host]` | `ai.ts` |
 | `vdx move` | `move.ts` (план) → `move-run.ts` (ход, в своём процессе) |
+| `vdx clone` | `clone.ts`; `--hook` — `clone-guard.ts` |
 | `vdx take`, `vdx shelve` | `shelf.ts` → `carryOut` в `move.ts`; своё рядом с клоном — `own.ts` |
 | `vdx take --resume` (и `move`, `shelve`) | `move-resume.ts` → `move-run.ts` |
 
@@ -166,6 +167,10 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   ссылка, второй клон, снятие ссылки) `carryOut` делает на каждой машине с полкой, пока папки
   Syncthing на паузе: ссылка одной машины теряется, папка, удалённая на одной, остаётся у
   других с игнорируемым (DL #28 кристалла `claude-memory-in-project`).
+- `clone.ts` — `vdx clone`: место и поиск по remote — из `shelf.ts` (`remotes`, `scanShelf`, `placeFor`), клон —
+  в `.vdx-clone-<машина>-<pid>` рядом с полкой или столом, вне папки Syncthing, потом переименование на место.
+- `clone-guard.ts` — ответ хука плагина `clone-place.sh`: `git clone` и `gh repo clone` в команде Bash (`clonesIn` —
+  слова, кавычки, `cd`, переменные; чего не понял, то пропускает) и отказ, когда папка мимо стола и полки.
 - `own.ts` — своё проекта, не его репо: `ownOf` (коммиты не в ветках remote, правки, stash,
   игнорируемое git — возит ли его Syncthing, `syncthing cli debug file`; запись внутри
   папки из того же списка уходит с папкой — `outermost`); `keepOwn` после `shelve` — или
