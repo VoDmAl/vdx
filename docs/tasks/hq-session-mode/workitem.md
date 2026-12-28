@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-24
+last-updated: 2026-12-28
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -485,11 +485,28 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
 
 **Status:** сделано 2026-12-24 (DL #14), выйдет в 0.87.0
 
+### #11. `@vdx_opening` остаётся прежним, когда сессия перезапускает себя в новый разговор
+
+**Возникло в:** письмо echelon `vdx/vdx-by-remote-start-and-opening-hash-outcome-outcome` (25.12), ответ на итоги Sidetrack #8.
+**Описание:** `cli/src/ai.ts` (~6935, `e5c3b00`): `setPaneStart` зовётся только при `current !== self`. Сессия с меткой
+агента, которая заводит новый разговор в своей же панели (`--restart --new`), оставляет хеш прежнего промпта. Для echelon
+это неотличимо от `claude`, который человек сам запустил в панели шага: владелец теряет одну реплику, с громким отказом;
+дыры нет. Прочитано по коду, живьём не гонялось. **Что сделать:** при новом разговоре в своей панели ставить
+`@vdx_opening` заново — хеш нового промпта, нет промпта или метки `@vdx_by` — пусто; `@vdx_by` и `@vdx_by_session` не
+менять (DL #13). Тест, красный без правки.
+
+**Status:** open; место в очереди vdx — за infra-hq (`infra-hq/vdx-opening-hash-self-restart`, 2026-12-28), срока echelon не назвал
+
 ## Next actions
 
 - [x] Sidetrack #10: справка `--close` без «closes once its step is done»; доделанный шаг — `vdx ai --done` — 2026-12-24 (DL #14)
 - [ ] DL #14, после выпуска: `--done` в скилле `vdx-ai` и в брифах шагов (правило для штабов — у echelon); живьём — шаг
       отметил себя, владелец закрыл вкладку, `--list` пишет `finished` — when: 0.87.0 на m3 и lft; check: `vdx --version`
+- [ ] Sidetrack #11: `@vdx_opening` по промпту нового разговора и в своей панели, с тестом — when: infra-hq поставил шаг в
+      очередь vdx (письмо `infra-hq/vdx-opening-hash-self-restart`); check: `/vdm:intercom check`
+- [ ] Sidetrack #11, после выпуска: ответ echelon с версией — `/vdm:intercom reply
+      vdx-by-remote-start-and-opening-hash-outcome-outcome` (письмо отложено во входящих) — when: выпуск с правкой; check:
+      `npm view @vodmal/vdx-cli version`
 - [x] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, ♻ и `--restart --new` ставят её заново — `22489b1`,
       тесты красные без правки; (б) живьём на m3 сборкой из дерева (DL #13)
 - [x] 2026-12-24 на 0.86.0: `agent | vdx@lft %103 lft | 6588292f…`, строка `--check` в транскрипте — Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3
