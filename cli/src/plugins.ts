@@ -260,12 +260,14 @@ function offersOf(rows: Row[], project: string): Offer[] {
     const of = idle.filter((r) => r.kind === 'skill' && r.origin === origin);
     const tokens = of.reduce((n, r) => n + (r.tokens ?? 0), 0);
     if (of.length === 0 || tokens < WORTH_ASKING) return [];
-    const off = Object.fromEntries(of.map((r) => [r.name, 'off']));
+    // Not `off`: that takes `/name` away from the person too, and frees no more of the start.
+    const off = Object.fromEntries(of.map((r) => [r.name, 'user-invocable-only']));
     return [
       {
         text:
           `${ORIGIN_TEXT[origin]}: ${of.length} of them, ${tokensText(tokens)} tokens at every start, ` +
-          `not called once in the ${Math.min(...of.map((r) => r.sessions_on))} sessions or more that had them`,
+          `not called once in the ${Math.min(...of.map((r) => r.sessions_on))} sessions or more that had them ` +
+          `(hidden from Claude, /name stays)`,
         names: of.map((r) => r.name),
         tokens,
         move: `"skillOverrides": ${JSON.stringify(off)} in ${path.join(project, '.claude/settings.json')}`,

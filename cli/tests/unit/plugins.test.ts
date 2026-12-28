@@ -284,7 +284,7 @@ describe('what is offered to be switched off', () => {
       '/mcp → screen → Disable, in a session of the project, on each machine it is worked on',
     );
     expect(moves['bundled-chart']).toBe(
-      `"skillOverrides": {"bundled-chart":"off"} in ${path.join(project, '.claude/settings.json')}`,
+      `"skillOverrides": {"bundled-chart":"user-invocable-only"} in ${path.join(project, '.claude/settings.json')}`,
     );
     expect(Object.keys(moves)).not.toContain('watcher@market');
     const text = renderPlugins(await run(), home);
