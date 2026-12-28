@@ -5,7 +5,7 @@ description: "Команда и подсказка, чтобы клон ложи
 status: in-progress
 session-type: prd-prep
 created: 2026-12-20
-last-updated: 2026-12-24
+last-updated: 2026-12-28
 relates-to: ["[[claude-memory-in-project/workitem|claude-memory-in-project]]", "[[move-finishes-or-rolls-back/workitem|move-finishes-or-rolls-back]]"]
 ---
 
@@ -27,10 +27,13 @@ relates-to: ["[[claude-memory-in-project/workitem|claude-memory-in-project]]", "
 
 ## Текущая модель
 
+**С чего браться (2026-12-28):** ответить infra-hq — `reply new-clone-onto-shelf`: версия 0.87.0, что из четырёх пунктов сделано.
+Дальше остаётся Sidetrack #1, решает владелец.
+
 - Место на полке vdx уже считает: `<полка>/<хост>/<группа>/<репо>` (`cli/src/shelf.ts`, ключ по origin), ссылку в
   группе — `take --in <группа>` (claude-memory-in-project DL #27). Новому входу нужен только клон перед этим.
-- Вход есть: `vdx clone` (DL #3), строка в `vdx ai --check` (DL #4), хук плагина `clone-place.sh` (DL #5). В npm — со
-  следующим выпуском; до него хук молчит: установленный vdx на `clone --hook` ничего не печатает.
+- Вход есть: `vdx clone` (DL #3), строка в `vdx ai --check` (DL #4), хук плагина `clone-place.sh` (DL #5). В npm — с
+  0.87.0 (2026-12-28), на m3 и lft стоит; хук отклоняет `git clone` мимо стола и полки (проверил штаб).
 - `shelve --dry-run` того клона 07.12 отказал: «the clone has all of it», затем «Syncthing cannot tell about the new
   place» — причина в DL #2. «Has all of it» верно для ссылок, но не для рабочей копии: у клона полки она стоит на старом
   локальном `master` с тысячами удалённых файлов в `git status`.
@@ -132,12 +135,10 @@ Syncthing развозит его сам. Слово то же, что у `git c
 - [x] (2026-12-24, DL #5: хук, плагин 0.16.7) Ловушка: настоящий checkout прямо в старых папках, мимо стола и полки, — предупреждение на старте или в
       `vdx doctor`; лучше — хук на `git clone` с целью мимо них, который называет команду
 - [ ] Sidetrack #1: нужен ли `vdx rename` — решает владелец; сначала проверить `vdx move --dry-run` в место с другим именем
-- [ ] Выпуск; m3, потом lft; HANDOFF — строка CLI — when: владелец запустил `vdx publish minor`; check:
-      `npm view @vodmal/vdx-cli version`
-- [ ] После выпуска, на m3 и lft: `vdx clone --dry-run ssh://git@git.finam.ru:7999/ftc/txauth.git` называет клон полки; в новой
+- [x] Выпуск; m3 и lft; HANDOFF — строка CLI — 2026-12-28: 0.87.0 (`e5c3b00`), обе станции на ней
+- [x] (2026-12-28: `--dry-run` на обеих называет клон полки; строку и отказ хука проверил infra-hq, станцию не назвал) После выпуска, на m3 и lft: `vdx clone --dry-run ssh://git@git.finam.ru:7999/ftc/txauth.git` называет клон полки; в новой
       сессии на старте есть строка «a new clone»; `git clone <url> "$HOME/AI Projects/GA/<имя>"` агента отклонён с командой
-- [ ] Outcome to infra-hq — `reply new-clone-onto-shelf`: версия, что из четырёх пунктов сделано — when: выпуск; check:
-      `npm view @vodmal/vdx-cli version`
+- [ ] Outcome to infra-hq — `reply new-clone-onto-shelf`: версия, что из четырёх пунктов сделано; можно сразу, 0.87.0 вышел 2026-12-28
 
 ## References
 

@@ -27,9 +27,9 @@ relates-to: ["[[vdx-ai-predictable/workitem|vdx-ai-predictable]]", "[[hq-session
 
 **С чего браться (2026-12-28):**
 
-1. Проверить, вышел ли 0.87.0: `npm view @vodmal/vdx-cli version --prefer-online` (28.12, 07:30 EST — 0.86.0). Вышел —
-   закрыть пункт «выпуск»: `vdx ai <проект> --no-input --check` на сессии, в чьём промпте есть слова «--effort xhigh».
-2. Не вышел — Sidetrack #2, событий не ждёт: строка `--check` для HQ без окна автокомпакта; правила и список тестов — в письме.
+1. Sidetrack #2, событий не ждёт: строка `--check` для HQ без окна автокомпакта; правила и список тестов — в письме.
+2. Живая проверка `55fc771` (0.87.0 вышел 28.12): `vdx ai <проект> --no-input --check` на сессии, в чьём промпте есть слова
+   «--effort xhigh». Её делает infra-hq на ближайших шагах — сначала `/vdm:intercom check`.
 
 Замер закончен, решения приняты: focused — `xhigh`, intercom — `high`, ключа `--effort` не будет (DL #5).
 
@@ -131,8 +131,10 @@ effort: семь пунктов отправлены t23b-program письмом
 
 - [x] DL #2, #4: замер из 9 прогонов — 2026-12-27: DL #5
 - [x] Sidetrack #1: сверка флагов без промпта и парами «флаг — значение»; тест из письма — 2026-12-27: DL #3
-- [ ] Sidetrack #1, выпуск — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`. Запускает владелец
-      (`vdx publish minor`, срока нет); обещано ему: перед этим агент прогоняет `vdx publish minor --dry-run`
+- [x] Sidetrack #1, выпуск — 2026-12-28: 0.87.0 (`e5c3b00`) запустил владелец; `--dry-run` агент перед этим прогнал, красным был
+      только вход в npm; на m3 и lft стоит
+- [ ] Sidetrack #1 вживую: `--check` на сессии, в чьём промпте есть слова «--effort xhigh», — when: шаг, который infra-hq поднимет
+      на 0.87.0; check: `/vdm:intercom check`
 - [ ] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` (письмо во входящих vdx, не взято)
 - [x] DL #1: ключ `--effort` у `vdx ai --focused` — 2026-12-27: не делаем, DL #5
 - [x] Письмо `effort-silent-drop-on-new-model` — 2026-12-27: закрыто; ответ на `missing-args-reads-prompt` ушёл с `55fc771`

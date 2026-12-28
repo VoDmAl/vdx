@@ -5,7 +5,7 @@ description: "одно действие (а лучше ни одного) воз
 status: in-progress
 session-type: brainstorm
 created: 2026-11-17
-last-updated: 2026-12-24
+last-updated: 2026-12-28
 ---
 
 # Один возврат после любого падения: cmux, tmux, машина
@@ -434,7 +434,7 @@ echelon@lft, global-auth-gap@lft-hq, limeflow@lft, space-hq@lft-hq, t23b-program
 <проект> --conversation <id>` из самой сессии. Нужно: процесс, у которого выше в той же панели есть другой агент, записи
 не пишет; `@vdx_state` и строка «started by» у него — тоже чужие.
 
-**Status:** сделано 2026-12-24 (DL #11): плагин 0.16.6, CLI — в 0.87.0. Остаётся: хук темы (`focused-topic.sh`) у гостя
+**Status:** сделано 2026-12-24 (DL #11): плагин 0.16.6, CLI — 0.87.0 (2026-12-28, вложенный `claude` штаб проверил вживую). Остаётся: хук темы (`focused-topic.sh`) у гостя
 focused-сессии вставляет тему внешней — на запись панели не влияет
 
 ## Next actions
