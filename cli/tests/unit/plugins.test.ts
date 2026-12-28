@@ -200,6 +200,25 @@ describe('the price at the start', () => {
     expect(row(again, 'late')?.tokens).toBe(Math.round(estimateTokens('mcp__late__go')));
   });
 
+  it('takes a hook text as the session got it: a long one is cut to a preview, and the rest is in a file', async () => {
+    const long = 'Rule after rule. '.repeat(3000);
+    const cut = `<persisted-output>\nOutput too large (50KB). Full output saved to: /tmp/x.txt\n\nPreview (first 2KB):\n${long.slice(0, 2000)}\n...\n</persisted-output>`;
+    const given = (content: string[]) =>
+      attachment({ type: 'hook_additional_context', content, hookName: 'SessionStart', hookEvent: 'SessionStart' });
+    const hooks = async () => row(await report(), 'watcher')?.parts?.hooks;
+    // JSON on stdout: the entry of the hook has it whole, the next one what was given.
+    session([hookText(long), given(['Of another hook.', cut]), ...start().slice(1), answer()]);
+    expect(await hooks()).toBe(Math.round(estimateTokens(cut)));
+    // Plain text on stdout: the hook's own entry has both.
+    const plain = JSON.parse(hookText('')) as { attachment: object };
+    session([
+      line({ ...plain, attachment: { ...plain.attachment, stdout: long, content: cut } }),
+      ...start().slice(1),
+      answer(),
+    ]);
+    expect(await hooks()).toBe(Math.round(estimateTokens(cut)));
+  });
+
   it("says how much of the hooks' text has no known plugin", async () => {
     session([hookText('Somebody says this. '.repeat(10), '"${CLAUDE_PLUGIN_ROOT}/gone.sh"'), ...start(), answer()]);
     const r = await run();

@@ -138,7 +138,14 @@ const TOOL_USE = '"type":"tool_use"';
 const ASSISTANT = '"type":"assistant"';
 const COMMAND = '<command-name>';
 const DELTAS = ['"type":"deferred_tools_delta"', '"type":"mcp_instructions_delta"', '"type":"skill_listing"'];
-const AT_START = ['"type":"agent_listing_delta"', '"type":"api-request-shape"', '"type":"hook_success"'];
+const AT_START = [
+  '"type":"agent_listing_delta"',
+  '"type":"api-request-shape"',
+  '"type":"hook_success"',
+  '"type":"hook_additional_context"',
+];
+/** How a text too long for the context begins there: a preview, and the file the whole of it went to. */
+const CUT = '<persisted-output>';
 
 function emptyScan(id: string): SessionScan {
   return {
@@ -167,6 +174,8 @@ async function readInto(scan: SessionScan, file: string, main: boolean, hookOwne
   let broken = 0;
   /** The last line may be one the running session is still writing. */
   let lastBroken = false;
+  /** The hooks' texts so far, and how to price one anew when the session got only a preview of it. */
+  const told: { text: string; again: (given: string) => void }[] = [];
 
   /** Once for each thing named: a compaction lists everything again. */
   const price = (item: ItemKey | null, part: Part, thing: string, text: string) => {
@@ -277,11 +286,30 @@ async function readInto(scan: SessionScan, file: string, main: boolean, hookOwne
       }
       case 'hook_success': {
         const ran = str(attachment['command']) ?? '';
-        const text = startHookTexts(entry).join('\n');
-        if (!text) break;
+        const said = startHookTexts(entry).join('\n');
+        if (!said) break;
+        // Plain text is given as `content`; of a JSON answer, the entry after the hooks says what was.
+        const text = str(attachment['content']) || said;
         const plugin = hookOwner(ran);
-        if (plugin) price(`plugin:${plugin}`, 'hooks', `hook ${ran}`, text);
-        else if (ran.includes('CLAUDE_PLUGIN_ROOT')) scan.unplacedHooks += estimateTokens(text);
+        const more = (given: string) => estimateTokens(given) - estimateTokens(text);
+        if (plugin) {
+          const item: ItemKey = `plugin:${plugin}`;
+          if (seen.has(`hook ${ran}`)) break;
+          price(item, 'hooks', `hook ${ran}`, text);
+          const again = (given: string) => {
+            const so = scan.start.get(item) ?? {};
+            scan.start.set(item, { ...so, hooks: (so.hooks ?? 0) + more(given) });
+          };
+          told.push({ text, again });
+        } else if (ran.includes('CLAUDE_PLUGIN_ROOT')) {
+          scan.unplacedHooks += estimateTokens(text);
+          told.push({ text, again: (given) => (scan.unplacedHooks += more(given)) });
+        }
+        break;
+      }
+      case 'hook_additional_context': {
+        for (const given of startHookTexts(entry))
+          if (given.startsWith(CUT)) told.find((t) => given.includes(t.text.slice(0, 100)))?.again(given);
         break;
       }
     }
