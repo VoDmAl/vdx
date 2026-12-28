@@ -463,6 +463,19 @@ describe('what is called nowhere, over all projects', () => {
     expect(all.projects.map((p) => row(p, 'watcher')?.verdict)).toEqual(['unseen', 'unseen', 'unseen']);
   });
 
+  it('does not hide a skill for the user when a project has one of its own by that name', async () => {
+    const dirs = projects(3, ENOUGH_SESSIONS, (i) => (i === 0 ? [call('b', 'Skill', { skill: 'bundled-chart' })] : []));
+    fs.mkdirSync(path.join(dirs[0]!, '.claude', 'skills', 'bundled-chart'), { recursive: true });
+    const all = await every();
+    expect(row(all.projects[0]!, 'bundled-chart')).toMatchObject({ origin: 'project', calls: 1 });
+    expect(all.everywhere.flatMap((o) => o.names)).not.toContain('bundled-chart');
+    expect(all.projects.map((p) => p.offers.flatMap((o) => o.names))).toEqual([
+      [],
+      ['bundled-chart'],
+      ['bundled-chart'],
+    ]);
+  });
+
   it('a plugin called in one project of ten stays there; in one of five it is asked project by project', async () => {
     const calls = (i: number) => (i === 3 ? [call('t', 'Skill', { skill: 'helper:tidy' })] : []);
     const dirs = projects(10, 2, calls);

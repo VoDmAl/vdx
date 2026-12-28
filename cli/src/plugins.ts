@@ -311,10 +311,12 @@ function everywhereOf(reports: readonly ProjectReport[], ctx: PluginsCtx): { off
   // A transcript nobody read may hold the call.
   if (reports.some((p) => p.unread.length > 0)) return { offers: [], covered };
   const settings = path.join(claudeConfigDir(ctx.env, ctx.home), 'settings.json');
+  // The user's settings go by a skill's name: they would hide a project's own skill of that name too.
+  const own = new Set(reports.flatMap((p) => p.rows.filter((r) => r.origin === 'project').map(thing)));
   const things = new Map<string, { project: string; row: Row }[]>();
   for (const { project, rows } of reports)
     for (const row of rows)
-      if (row.origin !== 'project') things.set(thing(row), [...(things.get(thing(row)) ?? []), { project, row }]);
+      if (!own.has(thing(row))) things.set(thing(row), [...(things.get(thing(row)) ?? []), { project, row }]);
   const idle = [...things.values()].flatMap((all) => {
     const on = all.filter(({ row }) => row.calls > 0 || row.verdict !== 'gone');
     const callers = all.filter(({ row }) => row.calls > 0);
