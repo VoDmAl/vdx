@@ -63,6 +63,7 @@ import {
   unreadableFolders,
   sharedTopicWords,
   openingHash,
+  withoutPluginBins,
 } from '../../src/ai.ts';
 import type { ProjectHq } from '../../src/hq.ts';
 import {
@@ -225,6 +226,24 @@ describe.skipIf(process.getuid?.() === 0)('guarded folders (macOS)', () => {
       '  fix: restart the tmux server (it closes every session)',
     ]);
     expect(foldersWarning(d, true, 'run the fixer', home)[1]).toBe('  fix: run the fixer');
+  });
+});
+
+describe('withoutPluginBins: the PATH an agent is started with', () => {
+  it('drops the bins of plugins, of every version, and keeps the rest as it was', () => {
+    const cache = '/home/u/.claude/plugins/cache/market/helper';
+    const env = { HOME: '/home/u', PATH: `/a:${cache}/1.0.0/bin:/b::${cache}/1.1.0/bin:/a:/home/u/.claude/bin` };
+    expect(withoutPluginBins(env)).toEqual({ HOME: '/home/u', PATH: '/a:/b::/a:/home/u/.claude/bin' });
+    expect(env.PATH).toContain(cache); // the caller's own stays: its helpers are its session's
+  });
+
+  it('knows the cache of a config folder of its own', () => {
+    const env = { CLAUDE_CONFIG_DIR: '/cfg', PATH: '/cfg/plugins/cache/m/p/1/bin:/cfg/plugins/bin:/a' };
+    expect(withoutPluginBins(env)['PATH']).toBe('/cfg/plugins/bin:/a');
+  });
+
+  it('with nothing to drop, or no PATH at all, gives the same environment', () => {
+    for (const env of [{ PATH: '/a:/b' }, {}]) expect(withoutPluginBins(env)).toBe(env);
   });
 });
 
@@ -1057,6 +1076,26 @@ describe('runAi without tmux', () => {
     it('continues the last conversation by default', () => {
       expect(runAi({ ...opts, path: root }, direct())).toBe(EXIT_OK);
       expect(runs()).toEqual(['--base --resume-me']);
+    });
+
+    it("without tmux too, the agent gets no plugin bin of the starting session's PATH — at the second try as well", () => {
+      const d = direct();
+      const before = process.env['PATH'];
+      const rest = (before ?? '')
+        .split(':')
+        .filter((dir) => !dir.includes('/.claude/plugins/cache/'))
+        .join(':');
+      const agent = path.join(home, 'fake-agent');
+      const script = fs.readFileSync(agent, 'utf8');
+      fs.writeFileSync(agent, script.replace('#!/bin/sh\n', '#!/bin/sh\necho "$PATH" >> "$(dirname "$0")/paths"\n'));
+      fs.writeFileSync(path.join(home, 'no-conversation'), '');
+      try {
+        process.env['PATH'] = `${path.join(home, '.claude/plugins/cache/market/helper/1.0.0/bin')}:${rest}`;
+        expect(runAi({ ...opts, path: root }, d)).toBe(EXIT_OK);
+      } finally {
+        process.env['PATH'] = before;
+      }
+      expect(fs.readFileSync(path.join(home, 'paths'), 'utf8').trim().split('\n')).toEqual([rest, rest]);
     });
 
     it('with nothing to resume, starts once more without the resume args', () => {
@@ -2518,6 +2557,57 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
     expect(agentArgs()[0]).toMatch(/fake-agent --base --chan plugin:x@y --resume-me$/);
     const pane = tmux.panes().find((p) => p.session === 'proj@testhost')!;
     expect(tmux.capture(pane.paneId)).toContain('READY --base --chan plugin:x@y --resume-me');
+  });
+
+  // An agent's Bash has the `bin` of every plugin it loaded in PATH. A session started from there got them, and a
+  // chain of such starts kept the oldest version first: its helper ran with the newer version's hooks.
+  it("starts the agent without the plugin bins of the starting session's PATH, on a server that has them too", () => {
+    const other = new Tmux(`vdx-test-path-${process.pid}`);
+    const project = path.join(base, 'path-proj');
+    const stale = path.join(base, '.claude', 'plugins', 'cache', 'market', 'helper', '1.0.0', 'bin');
+    const lookalike = path.join(base, 'bin');
+    const said = path.join(base, 'agent-path');
+    const before = process.env['PATH'];
+    // Entries as the person's PATH has them, an empty one too: what is not a plugin's stays, in its order.
+    const rest = [
+      lookalike,
+      ...(before ?? '').split(':').filter((d) => !d.includes('/.claude/plugins/cache/')),
+      '',
+    ].join(':');
+    fs.mkdirSync(project);
+    fs.writeFileSync(
+      path.join(base, 'path-agent'),
+      `#!/bin/sh\nprintf '%s\\n' "$PATH" >> ${shellQuote(said)}\nwhile :; do sleep 1; done\n`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      profile,
+      `agent:\n  command: ${path.join(base, 'path-agent')}\nsession:\n  multiplexer: tmux\n  name: "{project}@{host}"\n`,
+    );
+    const paths = () => (fs.existsSync(said) ? fs.readFileSync(said, 'utf8').trim().split('\n') : []);
+    const waitFor = (n: number) => {
+      for (let i = 0; i < 50 && paths().length < n; i++) sleepSync(100);
+      return paths();
+    };
+    // No login shell, and sh for the panes: the machine's own profile would add to PATH what is not looked at here.
+    const own = (): AiDeps => ({ ...deps(), tmux: other, shell: null });
+    try {
+      // The server itself was started by an agent: its global PATH has the old bin.
+      process.env['PATH'] = `${stale}:${rest}`;
+      execFileSync('tmux', ['-L', other.socketName!, 'new-session', '-d', '-s', 'old', 'sleep 60'], {
+        env: { ...process.env, SHELL: '/bin/sh' },
+      });
+      expect(other.run(['show-environment', '-g', 'PATH'])).toContain(stale);
+
+      expect(runAi({ ...opts, path: project, detach: true }, own())).toBe(EXIT_OK);
+      expect(waitFor(1)[0]).toBe(rest);
+      // A restart respawns the pane: the same rule.
+      expect(runAi({ ...opts, path: project, restart: true, detach: true }, own())).toBe(EXIT_OK);
+      expect(waitFor(2)[1]).toBe(rest);
+    } finally {
+      process.env['PATH'] = before;
+      dropServer(other, other.socketName!);
+    }
   });
 
   it('is idempotent: a second run finds the running agent and starts nothing', () => {

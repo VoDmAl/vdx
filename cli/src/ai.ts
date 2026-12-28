@@ -1011,6 +1011,25 @@ function sameMachine(a: string | null, b: string | null): boolean {
   return (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
 }
 
+/**
+ * `env` with a PATH the agent may be started with: no `bin` of a Claude Code plugin
+ * (`<config>/plugins/cache/<marketplace>/<plugin>/<version>/bin`). Claude Code puts them in the PATH
+ * of an agent's Bash, and `vdx ai` run there handed them on: the new session's own version came after
+ * the old one, and along a chain of such starts the oldest stayed first — a helper of 2.42.1 under
+ * the hooks of 2.44.0. A session adds its own; every other entry stays, in its order.
+ */
+export function withoutPluginBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const before = env['PATH'];
+  if (before === undefined) return env;
+  const config = env['CLAUDE_CONFIG_DIR']?.trim();
+  const own = config ? path.join(config, 'plugins', 'cache') + path.sep : null;
+  const after = before
+    .split(path.delimiter)
+    .filter((dir) => !dir.includes('/.claude/plugins/cache/') && !(own && dir.startsWith(own)))
+    .join(path.delimiter);
+  return after === before ? env : { ...env, PATH: after };
+}
+
 export function onPath(bin: string, env: NodeJS.ProcessEnv = process.env): boolean {
   for (const dir of (env['PATH'] ?? '').split(path.delimiter)) {
     if (!dir) continue;
@@ -1119,10 +1138,14 @@ export class Tmux {
    * `-u`: outside tmux and without a UTF-8 locale (`ssh host vdx ai`, launchd)
    * tmux prints the tabs of PANE_FORMAT as `_`, and every pane would be
    * dropped — the running agent unseen, a second one started.
+   *
+   * A pane takes PATH from the client that asks for it, not from the server, and a server
+   * from the client that starts it (tmux 3.7): the client's is the one to clean.
    */
   run(args: string[]): string {
     return execFileSync('tmux', ['-u', ...this.argv(args)], {
       encoding: 'utf8',
+      env: withoutPluginBins(process.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
@@ -6683,7 +6706,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     }
     for (const c of plan.confirm) log(`note: the agent will ask "${c.screen}" — answer it with ${c.keys.join(' ')}`);
     const mark = modeEnvVar(plan);
-    const env = mark ? { ...process.env, [mark]: '1' } : undefined;
+    const env = { ...withoutPluginBins(process.env), ...(mark ? { [mark]: '1' } : {}) };
     const startedAt = Date.now();
     let res = spawnSync(plan.command, launchArgs(plan, [...plan.args, ...plan.resumeArgs]), {
       cwd: projectRoot,

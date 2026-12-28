@@ -5,7 +5,7 @@ description: "Чтобы человек знал заранее, что сдел
 status: in-progress
 session-type: prd-prep
 created: 2026-10-30
-last-updated: 2026-12-24
+last-updated: 2026-12-28
 relates-to: ["[[vdx-ai/workitem|vdx-ai]]", "[[focused-topic/workitem|focused-topic]]"]
 ---
 
@@ -1136,6 +1136,24 @@ project is running on m3 now (ObsidianVault@m3-hq, idle) … Start a new convers
 - `~` раскрывает `prepare` (`expandHome`), с ним `--state` и `--focused '~/…'`; у `vdx ai@<машина>` путь с `~` не
   проверяется здесь и не идёт по ссылкам этой машины: уходит как `"$HOME"/…`.
 
+### #37 / 2026-12-28 / Агент запускается без `bin` плагинов из `PATH` запускающего
+
+**Source:** agent
+**Basis:** observed
+**Basis-detail:** письма `vdx/launched-session-inherits-plugin-bin-path` и `vdx/launched-session-path-order-confirmed`
+(у сессии в конце цепочки запусков первым стоял `bin` самой старой версии из четырёх). Проба 2026-12-28 на своём
+сервере tmux 3.7c: новая панель, новое окно и `respawn-pane` берут `PATH` у клиента, который их просит, а не у
+сервера; глобальное окружение сервера — от клиента, который его запустил.
+**Context:** Sidetrack #33. Claude Code кладёт в `PATH` своего Bash `bin` каждого плагина; `vdx ai` из этого Bash
+отдавал их дальше.
+**Why:** чистить нужно окружение клиента: одно место на все запуски, и сервер, который поднял vdx, тоже чистый.
+Переписывать окружение идущего сервера не нужно — на панели vdx оно не влияет.
+**Implication:** `withoutPluginBins` в `cli/src/ai.ts` — в `Tmux.run` (через него идут `--detach`, `--intercom`,
+`--restart`, `--restore`, окно рядом) и в запуске без tmux. Запись уходит, если в ней `/.claude/plugins/cache/` или она
+под `$CLAUDE_CONFIG_DIR/plugins/cache/`; остальные, пустые тоже, стоят как стояли. `vdx ai@<машина>` по ssh `PATH` не
+передаёт: его чистит vdx той машины. Живьём, `claude` из Bash агента: с 0.86.0 в его `PATH` два таких каталога, с этой
+правкой — ни одного, остальные записи на месте — `--detach`, `--restart`, `--intercom`.
+
 ## Sidetracks
 
 ### #1. listConversations читает только 30 файлов, а список об этом молчит
@@ -1772,7 +1790,21 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 
 **Status:** сделано 2026-12-24 (DL #36), выйдет в 0.87.0
 
+### #33. Сессия, запущенная из Bash агента, получает в `PATH` `bin` плагинов запускающей
+
+**Возникло в:** письмо ai-dev-plugins `vdx/launched-session-inherits-plugin-bin-path`, 2026-12-24; порядок версий
+подтвердил infra-hq 2026-12-26 (`vdx/launched-session-path-order-confirmed`)
+**Описание:** помощник плагина по имени запускался из старой версии, а хуки шли из новой: исправленный дефект жил, пока
+жила цепочка запусков.
+
+**Status:** сделано 2026-12-28 (DL #37), выйдет в 0.87.0
+
 ## Next actions
+
+- [x] Sidetrack #33: `PATH` агента без `bin` плагинов запускающего — 2026-12-28 (DL #37); тесты — через tmux (сервер с
+      грязным `PATH`, старт и перезапуск) и без tmux, без правки падают
+- [ ] Sidetrack #33: `reply` на оба письма с версией; вживую — `PATH` сессии, поднятой из Bash агента установленным vdx,
+      на m3 и lft — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
 
 - [x] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках — 2026-12-24 (DL #36); вживую с m3:
       `vdx ai@lft '~/AI Projects/vdx' --list` сборкой из дерева
