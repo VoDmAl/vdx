@@ -879,10 +879,38 @@ export function findAgentPanes(
   return found;
 }
 
-/** Required args absent from a process's command line (`ps` joins argv with spaces). */
+/** Flags with one value in force: named twice in a command, the agent takes the last (`--effort`, 2026-12-27). */
+const LAST_WINS = new Set(['--effort', '--model']);
+
+/**
+ * The part of an agent's command line its flags are in. `ps` joins argv with spaces, so the first prompt's edges are
+ * gone, and a brief that says «--effort xhigh» read as the flag (missing-args-reads-prompt). vdx puts that prompt
+ * right after the command and the profile's flags after it (`launchArgs`), and no opening starts with `-`: with one
+ * there, the flags begin at the last place the profile's first flag stands. Without one the whole line is flags.
+ */
+function flagsPart(procArgs: string, required: string[]): string {
+  if (/^\S+\s+-/.test(procArgs)) return procArgs;
+  const first = required.find((a) => a.startsWith('-'));
+  const at = first === undefined ? -1 : ` ${procArgs} `.lastIndexOf(` ${first} `);
+  return at < 0 ? procArgs : procArgs.slice(at);
+}
+
+/** Required args absent from a process's command line: a flag is looked for together with its values. */
 export function missingArgs(procArgs: string, required: string[]): string[] {
-  const tokens = new Set(procArgs.split(/\s+/));
-  return required.filter((a) => (/\s/.test(a) ? !procArgs.includes(a) : !tokens.has(a)));
+  const running = ` ${flagsPart(procArgs, required)} `;
+  const groups: string[][] = [];
+  for (const a of required) {
+    if (a.startsWith('-') || groups.length === 0) groups.push([a]);
+    else groups.at(-1)!.push(a);
+  }
+  return groups.flatMap((group, i) => {
+    const flag = group[0]!;
+    const words = ` ${group.join(' ')} `;
+    if (!LAST_WINS.has(flag)) return running.includes(words) ? [] : group;
+    if (groups.slice(i + 1).some((later) => later[0] === flag)) return [];
+    const last = running.lastIndexOf(` ${flag} `);
+    return last >= 0 && running.startsWith(words, last) ? [] : group;
+  });
 }
 
 /** A path as a person writes it: `~` is the home also where quotes kept the shell from expanding it. */

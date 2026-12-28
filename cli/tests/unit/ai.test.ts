@@ -871,6 +871,39 @@ describe('process and pane matching', () => {
     ).toEqual(['--dangerously-load-development-channels', 'plugin:echelon@echelon']);
     expect(missingArgs('agent --prompt be brief', ['be brief'])).toEqual([]);
   });
+
+  it('does not take the words of the first prompt for flags of the agent (missing-args-reads-prompt)', () => {
+    const required = ['--dangerously-skip-permissions', '--effort', 'xhigh', '--settings', '{"a":1}'];
+    // `ps` joins argv with spaces: the prompt's edges are gone, and vdx puts it right after the command.
+    const prompt = 'release --effort xhigh for all, --dangerously-skip-permissions stays';
+    expect(
+      missingArgs(`/opt/homebrew/bin/claude ${prompt} --dangerously-skip-permissions --settings {"a":1}`, required),
+    ).toEqual(['--effort', 'xhigh']);
+    expect(
+      missingArgs(
+        `/opt/homebrew/bin/claude ${prompt} --dangerously-skip-permissions --effort xhigh --settings {"a":1}`,
+        required,
+      ),
+    ).toEqual([]);
+    // Typed by hand, in an order of its own and with no prompt in front: every flag counts.
+    expect(
+      missingArgs('claude --effort xhigh --settings {"a":1} --dangerously-skip-permissions --continue', required),
+    ).toEqual([]);
+  });
+
+  it('compares a flag with its value, and of two --effort the last, which is the one in force', () => {
+    expect(missingArgs('claude --yes --effort low --note xhigh', ['--yes', '--effort', 'xhigh'])).toEqual([
+      '--effort',
+      'xhigh',
+    ]);
+    const intercom = ['--yes', '--effort', 'xhigh', '--effort', 'high'];
+    expect(missingArgs('claude --yes --effort xhigh --effort high', intercom)).toEqual([]);
+    expect(missingArgs('claude --yes --effort xhigh', intercom)).toEqual(['--effort', 'high']);
+    expect(missingArgs('claude --yes --effort xhigh --effort high', ['--yes', '--effort', 'xhigh'])).toEqual([
+      '--effort',
+      'xhigh',
+    ]);
+  });
 });
 
 describe('projectIdentity and hostLabel', () => {
@@ -951,6 +984,38 @@ describe('runAi without tmux', () => {
     expect(out).toContain('profile:  none');
     expect(out).toContain('agent:    codex\n');
     expect(out).toContain('this terminal');
+  });
+
+  it('the plan’s `agent:` line ends with the level in force — vdm’s learn reads the last --effort there', () => {
+    const profile = path.join(home, 'env.yaml');
+    fs.writeFileSync(
+      profile,
+      [
+        'schema_version: "0.1"',
+        'agent:',
+        '  command: claude',
+        '  args: [--yes, --effort, xhigh]',
+        '  intercom_args: ["check --effort low"]',
+        '  when:',
+        '    - id: intercom-effort',
+        '      if: {not: {has_file: {path: .vdx-never}}}',
+        '      session: intercom',
+        '      args: [--effort, high]',
+        'session: {multiplexer: tmux, name: "proj@{host}"}',
+        '',
+      ].join('\n'),
+    );
+    const line = (over: Partial<typeof opts> & { intercom?: boolean }) => {
+      logs = [];
+      expect(runAi({ ...opts, path: root, dryRun: true, ...over }, deps({ env: { VDX_ENVIRONMENT: profile } }))).toBe(
+        EXIT_OK,
+      );
+      return /^ {2}agent: .*$/m.exec(logs.join('\n'))?.[0];
+    };
+    expect(line({})).toBe('  agent:    claude --yes --effort xhigh');
+    expect(line({ intercom: true })).toBe(
+      "  agent:    VDX_INTERCOM=1 claude 'check --effort low' --yes --effort xhigh --effort high",
+    );
   });
 
   it('a topic needs tmux: refused before anything starts; a focused start without one goes on', () => {
