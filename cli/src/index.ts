@@ -810,7 +810,8 @@ settings file is changed, and nothing of Claude Code's config but names is print
 
   project_path   projects to report on (default: cwd). A project moved onto the desk is one
                  project: its conversations are read under every path that leads to it
-  --all          every project with conversations on this machine
+  --all          every project with conversations on this machine, and first what none of them called,
+                 or no more than one in ten: one line and one move for all of them
   --sessions <n> how many of the newest sessions to look at (default: ${DEFAULT_SESSIONS}); one a program ran
                  (claude -p) is not counted as a session, its calls are
   --json         the same, for a program: every item, a project's window, what was not read

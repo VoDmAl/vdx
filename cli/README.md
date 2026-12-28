@@ -92,7 +92,8 @@ vdx shelve <project-path>... [--dry-run]
 vdx clone <url> [--take] [--in <group>] | [--link <group>] [--dry-run]
 
 # What every plugin, MCP server and skill costs a session at its start (estimated from characters) and how many times
-# the last sessions called it; never called — "switch off?" with the move ready. Only reads. --all: every project here
+# the last sessions called it; never called — "switch off?" with the move ready. Only reads. --all: every project here,
+# and first what none of them called, with one move for all
 vdx plugins [project-path]... [--all] [--sessions <n>] [--json]
 
 # What a command does and takes; nothing runs (ai: also where launch flags live)

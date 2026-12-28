@@ -405,6 +405,95 @@ describe('which sessions are a project’s', () => {
   });
 });
 
+describe('what is called nowhere, over all projects', () => {
+  const HELPER = { ...SKILLS, 'helper:tidy': 'Tidies a folder. '.repeat(40) };
+  const begun = () => [prompt('Go.'), deferred(), instructions(), skillListing(HELPER)];
+  /** `n` projects with `each` sessions; `more` — what the last session of a project does besides. */
+  const projects = (n: number, each: number, more: (i: number) => string[] = () => []): string[] => {
+    const dirs = Array.from({ length: n }, (_, i) => path.join(home, 'work', `p${i}`));
+    for (const [i, dir] of dirs.entries()) {
+      fs.mkdirSync(dir, { recursive: true });
+      for (let k = 0; k < each; k++) session([...begun(), ...(k === each - 1 ? more(i) : []), answer()], dir);
+    }
+    fs.writeFileSync(
+      path.join(home, '.claude.json'),
+      JSON.stringify({ projects: Object.fromEntries(dirs.map((d) => [d, {}])) }),
+    );
+    return dirs;
+  };
+  const every = () => runPlugins({ projects: [], all: true, sessions: 30 }, ctx());
+  const settings = () => path.join(home, '.claude', 'settings.json');
+
+  it('is one line with one move, and no line in each project; one that works by hooks is not', async () => {
+    projects(2, ENOUGH_SESSIONS);
+    const all = await every();
+    const moves: Record<string, string> = Object.fromEntries(all.everywhere.map((o) => [o.names[0]!, o.move]));
+    expect(moves).toEqual({
+      'helper@market': 'claude plugin disable helper@market --scope user',
+      screen: `"deniedMcpServers": [{"serverName":"screen"}] in ${settings()}`,
+      'bundled-chart': `"skillOverrides": {"bundled-chart":"user-invocable-only"} in ${settings()}`,
+    });
+    expect(all.everywhere[0]!.text).toContain(`${2 * ENOUGH_SESSIONS} sessions of 2 projects`);
+    expect(all.projects.flatMap((p) => p.offers)).toEqual([]);
+    expect(renderPlugins(all, home)).toMatch(/2 projects, 20 sessions[^]*Switch off for all of them\?[^]*screen/);
+  });
+
+  it('counts sessions over the projects: a few in each are enough together, fewer than that are not', async () => {
+    projects(4, 3);
+    expect((await every()).everywhere.map((o) => o.names[0])).toContain('screen');
+    for (const d of [0, 1]) fs.rmSync(folder(path.join(home, 'work', `p${d}`)), { recursive: true });
+    expect((await every()).everywhere).toEqual([]);
+  });
+
+  it('leaves to the project what is its own, or on in it alone, and a plugin of hooks whatever it costs', async () => {
+    const LOUD = { 'watcher:look': 'Looks at the log. '.repeat(40), mine: 'Does our own thing. '.repeat(40) };
+    const dirs = projects(3, ENOUGH_SESSIONS);
+    for (const d of dirs) {
+      fs.mkdirSync(path.join(d, '.claude', 'skills', 'mine'), { recursive: true });
+      for (let k = 0; k < ENOUGH_SESSIONS; k++)
+        session(
+          [prompt('Go.'), ...(d === dirs[0] ? [deferred(), instructions()] : []), skillListing(LOUD), answer()],
+          d,
+        );
+    }
+    const all = await every();
+    expect(all.everywhere).toEqual([]);
+    const offered = all.projects.map((p) => p.offers.flatMap((o) => o.names));
+    expect(offered).toEqual([expect.arrayContaining(['mine', 'screen']), ['mine'], ['mine']]);
+    expect(all.projects.map((p) => row(p, 'watcher')?.verdict)).toEqual(['unseen', 'unseen', 'unseen']);
+  });
+
+  it('a plugin called in one project of ten stays there; in one of five it is asked project by project', async () => {
+    const calls = (i: number) => (i === 3 ? [call('t', 'Skill', { skill: 'helper:tidy' })] : []);
+    const dirs = projects(10, 2, calls);
+    const helper = (await every()).everywhere.find((o) => o.names[0] === 'helper@market');
+    expect(helper?.text).toContain('called only in p3 (1)');
+    expect(helper?.move).toBe(
+      'claude plugin disable helper@market --scope user && ' +
+        `(cd ${dirs[3]!} && claude plugin enable helper@market --scope project)`,
+    );
+    for (const d of dirs.slice(5)) fs.rmSync(folder(d), { recursive: true });
+    expect((await every()).everywhere.flatMap((o) => o.names)).not.toContain('helper@market');
+  });
+
+  it('a server called in one project of ten goes in the others: a denial for the user holds there too', async () => {
+    projects(10, 2, (i) => (i === 3 ? [call('c', 'mcp__screen__click')] : []));
+    const screen = (await every()).everywhere.find((o) => o.names[0] === 'screen');
+    expect(screen?.text).toContain('called only in p3 (1)');
+    expect(screen?.move).toBe('/mcp → screen → Disable, in a session of each of the other 9, on each machine');
+  });
+
+  it('nothing is said to be called nowhere while a transcript is not read, or when not all are asked for', async () => {
+    const dirs = projects(2, ENOUGH_SESSIONS);
+    expect((await run(30, dirs)).everywhere).toEqual([]);
+    session([...begun(), '{"type":"assistant","message":{"content":[{"type":"tool_use","id"', answer()], dirs[1]);
+    const all = await every();
+    expect(all.projects.flatMap((p) => p.unread)).toHaveLength(1);
+    expect(all.everywhere).toEqual([]);
+    expect(all.projects.find((p) => p.project === dirs[0])?.offers.flatMap((o) => o.names)).toContain('screen');
+  });
+});
+
 describe('vdx plugins', () => {
   const BIN = path.resolve(__dirname, '..', '..', 'bin', 'vdx.cjs');
   const vdx = (...args: string[]) =>

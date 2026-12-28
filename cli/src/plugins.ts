@@ -35,6 +35,8 @@ export const ENOUGH_SESSIONS = 10;
 const STILL_ON = 5;
 /** Below this many tokens a start a question costs more than it saves. */
 const WORTH_ASKING = 100;
+/** A thing called in no larger share of the projects that have it is asked about once, for all the others. */
+const RARE = 0.1;
 const FILES_AT_ONCE = 3;
 
 type SkillOrigin = 'account' | 'own' | 'project' | 'bundled';
@@ -103,6 +105,8 @@ export interface ProjectReport {
 export interface PluginsReport {
   estimate: string;
   projects: ProjectReport[];
+  /** With every project read: what none of them, or next to none, called — one line and one move for all. */
+  everywhere: Offer[];
   /** Folders with conversations and no project here any more. */
   gone: string[];
 }
@@ -233,6 +237,27 @@ function moveOf(row: Row, project: string): string {
   return `/mcp → ${row.name} → Disable, in a session of the project, on each machine it is worked on`;
 }
 
+/** The same move for every project at once, in the user's own settings; `callers` — where it stays. */
+function moveForAll(row: Row, callers: readonly string[], others: number, settings: string): string {
+  if (row.kind === 'plugin')
+    return [
+      `claude plugin disable ${row.id ?? row.name} --scope user`,
+      ...callers.map((p) => `(cd ${quoted(p)} && claude plugin enable ${row.id ?? row.name} --scope project)`),
+    ].join(' && ');
+  // What the user's settings deny, no project gets back.
+  if (row.name === 'claude-artifacts')
+    return callers.length
+      ? `"enableArtifact": false in .claude/settings.json of each of the other ${others}`
+      : `"enableArtifact": false in ${settings}`;
+  return callers.length
+    ? `/mcp → ${row.name} → Disable, in a session of each of the other ${others}, on each machine`
+    : `"deniedMcpServers": ${JSON.stringify([{ serverName: row.name }])} in ${settings}`;
+}
+
+const hidden = (names: readonly string[], settings: string) =>
+  // Not `off`: that takes `/name` away from the person too, and frees no more of the start.
+  `"skillOverrides": ${JSON.stringify(Object.fromEntries(names.map((n) => [n, 'user-invocable-only'])))} in ${settings}`;
+
 const ORIGIN_TEXT: Record<SkillOrigin, string> = {
   bundled: "Claude Code's own skills",
   account: 'skills of the claude.ai account',
@@ -260,8 +285,6 @@ function offersOf(rows: Row[], project: string): Offer[] {
     const of = idle.filter((r) => r.kind === 'skill' && r.origin === origin);
     const tokens = of.reduce((n, r) => n + (r.tokens ?? 0), 0);
     if (of.length === 0 || tokens < WORTH_ASKING) return [];
-    // Not `off`: that takes `/name` away from the person too, and frees no more of the start.
-    const off = Object.fromEntries(of.map((r) => [r.name, 'user-invocable-only']));
     return [
       {
         text:
@@ -270,11 +293,82 @@ function offersOf(rows: Row[], project: string): Offer[] {
           `(hidden from Claude, /name stays)`,
         names: of.map((r) => r.name),
         tokens,
-        move: `"skillOverrides": ${JSON.stringify(off)} in ${path.join(project, '.claude/settings.json')}`,
+        move: hidden(
+          of.map((r) => r.name),
+          path.join(project, '.claude/settings.json'),
+        ),
       },
     ];
   });
   return [...single, ...grouped].sort((a, b) => b.tokens - a.tokens);
+}
+
+const thing = (row: Row) => `${row.kind}:${row.name}`;
+
+/** What no project called, or next to none: over all of them, so that one question takes the place of thirty. */
+function everywhereOf(reports: readonly ProjectReport[], ctx: PluginsCtx): { offers: Offer[]; covered: Set<string> } {
+  const covered = new Set<string>();
+  // A transcript nobody read may hold the call.
+  if (reports.some((p) => p.unread.length > 0)) return { offers: [], covered };
+  const settings = path.join(claudeConfigDir(ctx.env, ctx.home), 'settings.json');
+  const things = new Map<string, { project: string; row: Row }[]>();
+  for (const { project, rows } of reports)
+    for (const row of rows)
+      if (row.origin !== 'project') things.set(thing(row), [...(things.get(thing(row)) ?? []), { project, row }]);
+  const idle = [...things.values()].flatMap((all) => {
+    const on = all.filter(({ row }) => row.calls > 0 || row.verdict !== 'gone');
+    const callers = all.filter(({ row }) => row.calls > 0);
+    const row = on.map((x) => x.row).sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0))[0];
+    const sessions = all.reduce((n, x) => n + x.row.sessions_on, 0);
+    const kept =
+      !row ||
+      on.length < 2 ||
+      sessions < ENOUGH_SESSIONS ||
+      all.some((x) => x.row.verdict === 'unseen' || x.row.verdict === 'unknown') ||
+      callers.length > (row.kind === 'skill' ? 0 : RARE * on.length) ||
+      (row.kind !== 'skill' && (row.tokens ?? 0) < WORTH_ASKING);
+    return kept ? [] : [{ row, on: on.length, sessions, callers }];
+  });
+  const where = (sessions: number, projects: number) =>
+    `${count(sessions, 'session')} of ${count(projects, 'project')}`;
+  const single = idle
+    .filter(({ row }) => row.kind !== 'skill')
+    .map(({ row, on, sessions, callers }): Offer => {
+      covered.add(thing(row));
+      const called = callers.map((c) => `${path.basename(c.project)} (${c.row.calls})`).join(', ');
+      return {
+        text:
+          `${row.kind === 'plugin' ? 'plugin' : 'MCP server'} ${row.name}: ${tokensText(row.tokens ?? 0)} tokens at every ` +
+          `start, ${called ? `called only in ${called}` : 'not called once'} — ${where(sessions, on)} had it`,
+        names: [row.id ?? row.name],
+        tokens: row.tokens ?? 0,
+        move: moveForAll(
+          row,
+          callers.map((c) => c.project),
+          on - callers.length,
+          settings,
+        ),
+      };
+    });
+  const grouped = (Object.keys(ORIGIN_TEXT) as SkillOrigin[]).flatMap((origin): Offer[] => {
+    const of = idle.filter(({ row }) => row.kind === 'skill' && row.origin === origin);
+    const tokens = of.reduce((n, { row }) => n + (row.tokens ?? 0), 0);
+    if (of.length === 0 || tokens < WORTH_ASKING) return [];
+    for (const { row } of of) covered.add(thing(row));
+    const names = of.map(({ row }) => row.name);
+    const most = of.reduce((a, b) => (a.sessions > b.sessions ? a : b));
+    return [
+      {
+        text:
+          `${ORIGIN_TEXT[origin]}: ${of.length} of them, ${tokensText(tokens)} tokens at every start, not called once — ` +
+          `up to ${where(most.sessions, most.on)} had them (hidden from Claude, /name stays)`,
+        names,
+        tokens,
+        move: hidden(names, settings),
+      },
+    ];
+  });
+  return { offers: [...single, ...grouped].sort((a, b) => b.tokens - a.tokens), covered };
 }
 
 /** The report of one project from its sessions, newest first. */
@@ -390,7 +484,7 @@ function projectReport(input: {
     unread,
     unplaced_hooks: Math.round(starts[0]?.unplacedHooks ?? 0),
     rows,
-    offers: offersOf(rows, project),
+    offers: [],
   };
 }
 
@@ -494,11 +588,18 @@ export async function runPlugins(
     progress(project);
     projects.push(await reportProject({ project, known, asked: input.sessions, plugins }, ctx));
   }
+  const everywhere = input.all ? everywhereOf(projects, ctx) : { offers: [], covered: new Set<string>() };
+  for (const p of projects)
+    p.offers = offersOf(
+      p.rows.filter((row) => !everywhere.covered.has(thing(row))),
+      p.project,
+    );
   return {
     estimate:
       `tokens are estimated from characters (${LATIN_PER_TOKEN} Latin, ${CYRILLIC_PER_TOKEN} Cyrillic to a token), ` +
       `not counted by the API`,
     projects,
+    everywhere: everywhere.offers,
     gone: every.gone,
   };
 }
@@ -598,6 +699,16 @@ function renderProject(r: ProjectReport, home: string): string {
 
 export function renderPlugins(report: PluginsReport, home: string): string {
   const out = report.projects.map((p) => renderProject(p, home));
+  if (report.everywhere.length) {
+    const read = report.projects.filter((p) => p.window.sessions > 0);
+    const sessions = read.reduce((n, p) => n + p.window.sessions, 0);
+    out.unshift(
+      [
+        `${count(read.length, 'project')}, ${count(sessions, 'session')}. Switch off for all of them?`,
+        ...report.everywhere.flatMap((o) => [`  · ${o.text}`, `      ${o.move}`]),
+      ].join('\n'),
+    );
+  }
   if (report.gone.length) out.push(`Not reported, the folder is not here any more: ${report.gone.join(', ')}`);
   out.push(
     `The ${report.estimate}. A session starts with a plugin's skills, MCP tools and instructions, agents and hook texts;\n` +
