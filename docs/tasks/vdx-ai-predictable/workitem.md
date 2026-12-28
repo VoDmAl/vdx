@@ -1792,8 +1792,8 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 
 ### #33. Сессия, запущенная из Bash агента, получает в `PATH` `bin` плагинов запускающей
 
-**Возникло в:** письмо ai-dev-plugins `vdx/launched-session-inherits-plugin-bin-path`, 2026-12-24; порядок версий
-подтвердил infra-hq 2026-12-26 (`vdx/launched-session-path-order-confirmed`)
+**Возникло в:** письмо `vdx/launched-session-inherits-plugin-bin-path`, 2026-12-24; порядок версий подтверждён
+2026-12-26 (`vdx/launched-session-path-order-confirmed`)
 **Описание:** помощник плагина по имени запускался из старой версии, а хуки шли из новой: исправленный дефект жил, пока
 жила цепочка запусков.
 
@@ -1804,7 +1804,7 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 - [x] Sidetrack #33: `PATH` агента без `bin` плагинов запускающего — 2026-12-28 (DL #37); тесты — через tmux (сервер с
       грязным `PATH`, старт и перезапуск) и без tmux, без правки падают
 - [ ] Sidetrack #33: `reply` на оба письма с версией; вживую — `PATH` сессии, поднятой из Bash агента установленным vdx,
-      на m3 и lft — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
+      на обеих станциях — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
 
 - [x] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках — 2026-12-24 (DL #36); вживую с m3:
       `vdx ai@lft '~/AI Projects/vdx' --list` сборкой из дерева

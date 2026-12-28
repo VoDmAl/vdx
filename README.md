@@ -106,7 +106,10 @@ vdx shelve ~/desk/clients/app      # back onto the shelf, where its link is; its
 vdx clone git@host:group/app.git   # a new clone straight onto the shelf, or the one already there
 vdx take --resume                  # goes on with a move that a reboot or a kill interrupted (vdx doctor names it)
 
-# 8. What a command does, before running it; an unknown option is refused (exit 2)
+# 8. What each plugin, MCP server and skill costs a session at its start, and how often it is called
+vdx plugins                        # what was never called: "switch off?", with the command or setting; only reads
+
+# 9. What a command does, before running it; an unknown option is refused (exit 2)
 vdx init --help
 ```
 

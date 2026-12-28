@@ -256,7 +256,7 @@ const COMMAND_RE = /<command-name>\/?([^<\s]+)<\/command-name>/;
  * or its plain text (echelon `vdx-by-line-in-resume-stdout`: `92a14df1`, 03.12 — a brief typed after a resume went as
  * the person's word). Anything else — none.
  */
-function startHookTexts(entry: unknown): string[] {
+export function startHookTexts(entry: unknown): string[] {
   const kind = at(entry, 'attachment', 'type');
   if (kind === 'hook_additional_context') {
     const content = at(entry, 'attachment', 'content');

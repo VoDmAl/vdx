@@ -91,6 +91,10 @@ vdx shelve <project-path>... [--dry-run]
 # is named and not cloned again. --take / --in: onto the desk, a link on the shelf; --link: a link in a desk group
 vdx clone <url> [--take] [--in <group>] | [--link <group>] [--dry-run]
 
+# What every plugin, MCP server and skill costs a session at its start (estimated from characters) and how many times
+# the last sessions called it; never called — "switch off?" with the move ready. Only reads. --all: every project here
+vdx plugins [project-path]... [--all] [--sessions <n>] [--json]
+
 # What a command does and takes; nothing runs (ai: also where launch flags live)
 vdx <command> --help
 
@@ -253,6 +257,8 @@ npm run typecheck
 - `src/shelf.ts`      — `vdx take` / `vdx shelve`: the desk and the shelf, the clone of a remote, the link's place; the steps on the shelf run on every machine within the pause
 - `src/clone.ts`      — `vdx clone`: cloned beside the shelf, renamed into its place; the clone of the same remote found first
 - `src/clone-guard.ts` — `vdx clone --hook`: a `git clone` past the shelf and the desk, read out of a Bash command, refused
+- `src/plugins.ts`    — `vdx plugins`: the rows, why a zero is not offered, the move for each kind, the table
+- `src/plugins-scan.ts` — one session's transcript read as a stream: what it started with, what it called
 - `src/own.ts`        — a project's own work beside its clone on the shelf (`<place>.own/`), and back
 - `src/settle.ts`     — whether Syncthing on the machines that write a path has settled on it (scanned, indexes exchanged, nothing needed) — the condition for a step one machine makes there
 - `src/report.ts`     — markdown / JSON output

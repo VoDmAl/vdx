@@ -32,6 +32,7 @@ vdx запускает. Такого `node` нет — ошибка называ
 | `vdx ai[@host]` | `ai.ts` |
 | `vdx move` | `move.ts` (план) → `move-run.ts` (ход, в своём процессе) |
 | `vdx clone` | `clone.ts`; `--hook` — `clone-guard.ts` |
+| `vdx plugins` | `plugins.ts` → `plugins-scan.ts` |
 | `vdx take`, `vdx shelve` | `shelf.ts` → `carryOut` в `move.ts`; своё рядом с клоном — `own.ts` |
 | `vdx take --resume` (и `move`, `shelve`) | `move-resume.ts` → `move-run.ts` |
 
@@ -171,6 +172,10 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   в `.vdx-clone-<машина>-<pid>` рядом с полкой или столом, вне папки Syncthing, потом переименование на место.
 - `clone-guard.ts` — ответ хука плагина `clone-place.sh`: `git clone` и `gh repo clone` в команде Bash (`clonesIn` —
   слова, кавычки, `cd`, переменные; чего не понял, то пропускает) и отказ, когда папка мимо стола и полки.
+- `plugins-scan.ts` — журнал сессии Claude Code потоком: цена старта по записям до первого ответа (`skill_listing`,
+  `deferred_tools_delta`, `mcp_instructions_delta`, схемы первого `api-request-shape`, тексты хуков), вызовы по id.
+- `plugins.ts` — `vdx plugins`: какие сессии чьи (все пути одной папки), строки, причина, по которой ноль не предлагается
+  выключить (`Kept`), ход выключения; чем плагин работает без вызовов — по его папке и манифестам (`installedPlugins`).
 - `own.ts` — своё проекта, не его репо: `ownOf` (коммиты не в ветках remote, правки, stash,
   игнорируемое git — возит ли его Syncthing, `syncthing cli debug file`; запись внутри
   папки из того же списка уходит с папкой — `outermost`); `keepOwn` после `shelve` — или

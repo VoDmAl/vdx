@@ -73,6 +73,7 @@ import { runResume } from './move-resume.ts';
 import { carryApart } from './move-run.ts';
 import type { MoveDeps } from './move-steps.ts';
 import { deskLinkNotes, runShelve, runTake } from './shelf.ts';
+import { DEFAULT_SESSIONS, ENOUGH_SESSIONS, renderPlugins, runPlugins } from './plugins.ts';
 
 const DEFAULT_RUBRIC = resolveDefaultRubric();
 
@@ -89,6 +90,7 @@ const USAGE = `Usage:
   vdx take    --resume [--dry-run]                          (goes on with a move, take or shelve that was interrupted)
   vdx take    <project_path>... [--in <group>] [--dry-run]  (onto the desk, move.desk; a link stays on the shelf, move.shelf)
   vdx shelve  <project_path>... [--dry-run]                 (back onto the shelf, where its link is)
+  vdx plugins [project_path]... [--all] [--sessions <n>] [--json]   (what plugins, MCP servers and skills cost at a start, and their calls)
   vdx <command> --help                   what the command does; an unknown option is refused (exit 2)
   vdx --version
 `;
@@ -798,6 +800,34 @@ place on every machine, or named as half-way with its folders paused (vdx move -
     optional: ['focused'],
     positionals: 1,
     shorts: { '-y': 'yes' },
+  },
+  plugins: {
+    usage: 'vdx plugins [project_path]... [--all] [--sessions <n>] [--json]',
+    help: `What every plugin, MCP server and skill costs a session of the project at its start, and how
+many times the last sessions called it. What was never called gets a line "switch off?" with
+the move ready: a command, a settings key, or a menu. Only reads: no profile, config or
+settings file is changed, and nothing of Claude Code's config but names is printed.
+
+  project_path   projects to report on (default: cwd). A project moved onto the desk is one
+                 project: its conversations are read under every path that leads to it
+  --all          every project with conversations on this machine
+  --sessions <n> how many of the newest sessions to look at (default: ${DEFAULT_SESSIONS}); one a program ran
+                 (claude -p) is not counted as a session, its calls are
+  --json         the same, for a program: every item, a project's window, what was not read
+
+The price is estimated from the characters the transcript says the session started with, not
+counted by the API. A call is a tool, a skill — typed as /name too — or an agent, a
+subagent's included, once however many copies of the entry there are.
+
+Not offered, with the reason in the table: a plugin that works by hooks, a language server or
+commands in PATH, which leave no call; anything on in fewer than ${ENOUGH_SESSIONS} sessions of the window;
+any zero of a project with a transcript that could not be read.
+
+Exit codes: 0 reported; 2 usage error, or a path that is not a folder.
+`,
+    bools: ['all', 'json'],
+    values: ['sessions'],
+    positionals: 64,
   },
   ...Object.fromEntries(
     LIFECYCLE_VERBS.map((verb) => [
@@ -1550,6 +1580,27 @@ function resumeIfAsked(verb: string, opts: ParsedArgs): void {
   process.exit(runResume({ dryRun: opts.flags['dry-run'] === true }, moveDeps()));
 }
 
+async function cmdPlugins(opts: ParsedArgs): Promise<void> {
+  const refuse = (message: string): never => {
+    process.stderr.write(`vdx plugins: ${message}\nUsage: ${COMMANDS['plugins']!.usage}\n`);
+    process.exit(2);
+  };
+  const asked = opts.flags['sessions'];
+  const sessions = asked === undefined ? DEFAULT_SESSIONS : Number(asked);
+  if (!Number.isInteger(sessions) || sessions < 1) refuse(`--sessions ${String(asked)} is not a number of sessions`);
+  const all = opts.flags['all'] === true;
+  if (all && opts.positionals.length > 0) refuse('--all takes no project');
+  const projects = (opts.positionals.length ? opts.positionals : ['.']).map(
+    (p) => resolveProjectRoot(expandHome(p, os.homedir())) ?? refuse(`${p} is not a folder`),
+  );
+  const report = await runPlugins({ projects, all, sessions }, { env: process.env, home: os.homedir() }, (project) => {
+    if (process.stderr.isTTY) process.stderr.write(`reading ${project}\n`);
+  });
+  process.stdout.write(
+    opts.flags['json'] === true ? JSON.stringify(report, null, 2) + '\n' : renderPlugins(report, os.homedir()),
+  );
+}
+
 function cmdClone(opts: ParsedArgs): void {
   if (opts.flags['hook'] === true) {
     // On every `git clone` an agent runs: whatever goes wrong here, the command runs.
@@ -1637,6 +1688,7 @@ else if (parsed.cmd === 'clone') cmdClone(checkArgs('clone', parsed));
 else if (parsed.cmd === 'move') cmdMove(checkArgs('move', parsed));
 else if (parsed.cmd === 'take') cmdTake(checkArgs('take', parsed));
 else if (parsed.cmd === 'shelve') cmdShelve(checkArgs('shelve', parsed));
+else if (parsed.cmd === 'plugins') await cmdPlugins(checkArgs('plugins', parsed));
 else if (parsed.cmd === CARRY_MOVE) cmdCarryMove(parsed.positionals[0]);
 else if ((LIFECYCLE_VERBS as readonly string[]).includes(parsed.cmd)) {
   checkArgs(parsed.cmd, parsed);
