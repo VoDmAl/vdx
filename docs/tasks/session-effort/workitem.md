@@ -5,7 +5,7 @@ description: "Уровень effort задаёт профиль; по замер
 status: in-progress
 session-type: prd-prep
 created: 2026-12-27
-last-updated: 2026-12-27
+last-updated: 2026-12-28
 relates-to: ["[[vdx-ai-predictable/workitem|vdx-ai-predictable]]", "[[hq-session-mode/workitem|hq-session-mode]]"]
 ---
 
@@ -18,16 +18,25 @@ relates-to: ["[[vdx-ai-predictable/workitem|vdx-ai-predictable]]", "[[hq-session
 **Боль.** Claude Code хранит effort по модели. С 22.12 по 27.12 (16:52 EST) сессии на Opus 5.6 молча шли на `medium` вместо
 `xhigh`. Владелец: «на этот раз я потратил кучу недопонимания почему ты стал глупее» (письмо infra-hq
 `effort-flag-in-agent-profile`). Он же предложил часть focused и intercom запускать ниже — и: «надо как-то понять как это мерить».
+И после разбора того дня: «в целом не круто что effort ТАКОЕ влияние оказывает… я просто в шоке» — на это отвечает DL #5.
 
 **Критерий.** Уровень не падает со сменой модели; сессия, запущенная не с тем уровнем, это видит; понижение для вида сессий
 опирается на замер качества, а не только на расход.
 
 ## Текущая модель
 
+**С чего браться (2026-12-28):**
+
+1. Проверить, вышел ли 0.87.0: `npm view @vodmal/vdx-cli version --prefer-online` (28.12, 07:30 EST — 0.86.0). Вышел —
+   закрыть пункт «выпуск»: `vdx ai <проект> --no-input --check` на сессии, в чьём промпте есть слова «--effort xhigh».
+2. Не вышел — Sidetrack #2, событий не ждёт: строка `--check` для HQ без окна автокомпакта; правила и список тестов — в письме.
+
+Замер закончен, решения приняты: focused — `xhigh`, intercom — `high`, ключа `--effort` не будет (DL #5).
+
 - Общий `--effort xhigh` — в профиле с v1.26.0 (`vdx-rubric-vodmal` `f1be370`, 2026-12-27). Из двух `--effort` в команде
   действует последний (одна проба, Sonnet 5.6, Claude Code 2.1.358), поэтому правило `session:` перекрывает общий уровень.
 - Правило intercom (`--effort high`) — в профиле с v1.27.0 (`5ebc474`): `--dry-run` на живом профиле и уровень двух флагов
-  в транскрипте проверены там; живую сессию intercom не запускали.
+  в транскрипте проверены там; живая сессия intercom t23b-program (с 27.12 23:00 EST) — `high` во всех 27 запросах.
 - Уровень своей сессии — `$CLAUDE_EFFORT` в Bash; прошлой — `output_config.effort` в записях `api-request` транскрипта.
 - **Расход, m3, 14 дней до 27.12, без субагентов** (доля выходных токенов): focused ~69%, intercom ~13%, HQ ~11%. Сессия
   intercom: 39 тыс. на Opus 5.5 `xhigh`, 20 тыс. на Opus 5.6 `medium`; понизить intercom — не больше ~6% всего.
@@ -122,8 +131,9 @@ effort: семь пунктов отправлены t23b-program письмом
 
 - [x] DL #2, #4: замер из 9 прогонов — 2026-12-27: DL #5
 - [x] Sidetrack #1: сверка флагов без промпта и парами «флаг — значение»; тест из письма — 2026-12-27: DL #3
-- [ ] Sidetrack #1, выпуск — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
-- [ ] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal`
+- [ ] Sidetrack #1, выпуск — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`. Запускает владелец
+      (`vdx publish minor`, срока нет); обещано ему: перед этим агент прогоняет `vdx publish minor --dry-run`
+- [ ] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` (письмо во входящих vdx, не взято)
 - [x] DL #1: ключ `--effort` у `vdx ai --focused` — 2026-12-27: не делаем, DL #5
 - [x] Письмо `effort-silent-drop-on-new-model` — 2026-12-27: закрыто; ответ на `missing-args-reads-prompt` ушёл с `55fc771`
 - [x] `learn` и `retro` видят effort — 2026-12-27: vdm 2.137.0 (`9278ef46`, их ответ); заданный уровень они читают из строки
