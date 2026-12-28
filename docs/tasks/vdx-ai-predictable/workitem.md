@@ -1803,9 +1803,8 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 
 - [x] Sidetrack #33: `PATH` агента без `bin` плагинов запускающего — 2026-12-28 (DL #37); тесты — через tmux (сервер с
       грязным `PATH`, старт и перезапуск) и без tmux, без правки падают
-- [ ] Sidetrack #33: `reply` на оба письма с версией; вживую — `PATH` сессии, поднятой из Bash агента установленным vdx,
-      на обеих станциях — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
-
+- [ ] Sidetrack #33: вживую — `PATH` сессии, поднятой из Bash агента установленным vdx, на обеих станциях; письма закрыты
+      2026-12-28 — when: 0.87.0 в npm; check: `npm view @vodmal/vdx-cli version --prefer-online`
 - [x] Sidetrack #32: `~/` в пути `vdx ai` раскрывается, тест на путь в кавычках — 2026-12-24 (DL #36); вживую с m3:
       `vdx ai@lft '~/AI Projects/vdx' --list` сборкой из дерева
 - [ ] Sidetracks #30, #32: `reply` echelon на `vdx-list-title-not-topic` с версией; строка «Beside 🎯» в скилле
