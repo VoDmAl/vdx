@@ -96,6 +96,12 @@ describe('vdx ai --help and unknown options', () => {
     expect(r.stderr).toBe('');
   });
 
+  it('--model is for --check alone: a start with it is refused, not started without it', () => {
+    const r = vdx('ai', '--model', 'claude-one-5', '--dry-run');
+    expect([r.status, r.stdout]).toEqual([2, '']);
+    expect(r.stderr).toContain('--model goes with --check');
+  });
+
   it('refuses an unknown option before the plan, even with --dry-run', () => {
     // After a bare flag, parseArgs takes `-x` for that flag's value.
     for (const bad of ['--hlep', '-x', '--version']) {

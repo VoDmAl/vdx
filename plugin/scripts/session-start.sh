@@ -21,20 +21,28 @@ project="${CLAUDE_PROJECT_DIR:-$PWD}"
 
 # The hook's input names the conversation that starts (session_id): vdx keeps it in
 # its record of this tmux pane, for `vdx ai --restore` after tmux falls (0.46). An
-# older vdx takes no other flag with --check.
+# older vdx takes no other flag with --check. After a compact the input names the
+# model as well: an HQ session on one the profile sets no auto-compact window for
+# is told so (0.88); at another start vdx reads the model in the conversation.
 conversation=""
+model=""
 if at_least 46 && [ ! -t 0 ]; then
-  conversation=$(node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-    try { const id = JSON.parse(s).session_id; if (/^[0-9a-f-]{36}$/i.test(id)) process.stdout.write(id); } catch {}
+  named=$(node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+    try {
+      const { session_id: id, model } = JSON.parse(s);
+      if (/^[0-9a-f-]{36}$/i.test(id)) process.stdout.write(id);
+      if (/^[\w.[\]-]+$/.test(model ?? "")) process.stdout.write(" " + model);
+    } catch {}
   })' 2>/dev/null)
+  conversation=${named%% *}
+  case "$named" in *' '*) at_least 88 && model=${named#* } ;; esac
 fi
 
 # Exit 3 means drift; the text is wanted either way.
-if [ -n "$conversation" ]; then
-  context=$(vdx ai --check "$project" --conversation "$conversation" 2>/dev/null)
-else
-  context=$(vdx ai --check "$project" 2>/dev/null)
-fi
+set -- "$project"
+[ -n "$conversation" ] && set -- "$@" --conversation "$conversation"
+[ -n "$model" ] && set -- "$@" --model "$model"
+context=$(vdx ai --check "$@" 2>/dev/null)
 
 # `doctor --check` arrives in 0.22; an older doctor would print its whole report.
 if at_least 22; then

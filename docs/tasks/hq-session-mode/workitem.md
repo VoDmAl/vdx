@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-28
+last-updated: 2026-12-29
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -495,7 +495,7 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
 `@vdx_opening` заново — хеш нового промпта, нет промпта или метки `@vdx_by` — пусто; `@vdx_by` и `@vdx_by_session` не
 менять (DL #13). Тест, красный без правки.
 
-**Status:** open; место в очереди vdx — за infra-hq (`infra-hq/vdx-opening-hash-self-restart`, 2026-12-28), срока echelon не назвал
+**Status:** в `main` 2026-12-29, выйдет в 0.88.0; после выпуска — ответ с версией (Next actions)
 
 ## Next actions
 
@@ -504,8 +504,9 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
       с 2026-12-28
 - [ ] DL #14 вживую: шаг отметил себя, владелец закрыл вкладку, `--list` пишет `finished` — проверяет infra-hq — when: шаг,
       который штаб поднимет на 0.87.0; check: `/vdm:intercom check`
-- [ ] Sidetrack #11: `@vdx_opening` по промпту нового разговора и в своей панели, с тестом — when: infra-hq поставил шаг в
-      очередь vdx (письмо `infra-hq/vdx-opening-hash-self-restart`); check: `/vdm:intercom check`
+- [x] Sidetrack #11: `@vdx_opening` по промпту нового разговора и в своей панели, с тестом — 2026-12-29: `setPaneOpening`
+      в ветке перезапуска `runAi`; `@vdx_by` и `@vdx_by_session` прежние, нет промпта или `@vdx_by` пуст — пусто; тест
+      красный без правки. Выйдет в 0.88.0
 - [ ] Sidetrack #11, после выпуска: ответ echelon с версией — `/vdm:intercom reply
       vdx-by-remote-start-and-opening-hash-outcome-outcome` (письмо отложено во входящих) — when: выпуск с правкой; check:
       `npm view @vodmal/vdx-cli version`

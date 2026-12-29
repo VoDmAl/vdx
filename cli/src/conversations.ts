@@ -573,6 +573,30 @@ export function conversationFiles(input: ProjectInput): { file: string; updated:
   return files.sort((a, b) => b.updated.getTime() - a.updated.getTime());
 }
 
+/**
+ * The folders a list reads — the live sessions' files and the project's transcripts — that are there and refuse to be
+ * read, each with the reason in words. The readers take such a one for empty.
+ */
+export function unreadFolders(input: ProjectInput): string[] {
+  const config = claudeConfigDir(input.env, input.home);
+  const refusal = (dir: string): string | null => {
+    try {
+      fs.readdirSync(dir);
+      return null;
+    } catch (e) {
+      const code = str(at(e, 'code')) ?? 'an error';
+      return code === 'ENOENT' ? null : code;
+    }
+  };
+  const sessions = path.join(config, 'sessions');
+  const transcripts = path.join(config, 'projects', projectDirName(input.projectRoot));
+  const why = [refusal(sessions), refusal(transcripts)];
+  return [
+    ...(why[0] ? [`cannot read ${sessions} (${why[0]}): agents that run outside tmux are not seen`] : []),
+    ...(why[1] ? [`cannot read ${transcripts} (${why[1]}): the project's conversations are not listed`] : []),
+  ];
+}
+
 /** A copy of a conversation's transcript on one machine: when it was last written (ms) and how long it is. */
 export interface TranscriptCopy {
   mtime: number;
@@ -820,6 +844,29 @@ export function liveSessionFile(
 }
 
 /** The project's conversation `id` as read here; null — no such transcript here. */
+export function lastModel(input: ProjectInput & { id: string }): string | null {
+  const file = conversationFiles(input).find((f) => path.basename(f.file) === `${input.id}.jsonl`)?.file;
+  if (!file) return null;
+  let lines: string[];
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n');
+  } catch {
+    return null;
+  }
+  for (const line of lines.reverse()) {
+    if (!line.includes('"assistant"')) continue;
+    try {
+      const entry: unknown = JSON.parse(line);
+      const model = at(entry, 'type') === 'assistant' ? str(at(at(entry, 'message'), 'model')) : undefined;
+      // `<synthetic>` — Claude Code's own line, an API error in place of an answer.
+      if (model && !model.startsWith('<')) return model;
+    } catch {
+      /* cut while it is written */
+    }
+  }
+  return null;
+}
+
 export function conversationById(
   input: ProjectInput & { id: string; wrapSkills?: readonly string[] },
 ): Conversation | null {

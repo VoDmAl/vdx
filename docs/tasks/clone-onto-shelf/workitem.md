@@ -5,7 +5,7 @@ description: "Команда и подсказка, чтобы клон ложи
 status: in-progress
 session-type: prd-prep
 created: 2026-12-20
-last-updated: 2026-12-28
+last-updated: 2026-12-29
 relates-to: ["[[claude-memory-in-project/workitem|claude-memory-in-project]]", "[[move-finishes-or-rolls-back/workitem|move-finishes-or-rolls-back]]"]
 ---
 
@@ -138,7 +138,9 @@ Syncthing развозит его сам. Слово то же, что у `git c
 - [x] Выпуск; m3 и lft; HANDOFF — строка CLI — 2026-12-28: 0.87.0 (`e5c3b00`), обе станции на ней
 - [x] (2026-12-28: `--dry-run` на обеих называет клон полки; строку и отказ хука проверил infra-hq, станцию не назвал) После выпуска, на m3 и lft: `vdx clone --dry-run ssh://git@git.finam.ru:7999/ftc/txauth.git` называет клон полки; в новой
       сессии на старте есть строка «a new clone»; `git clone <url> "$HOME/AI Projects/GA/<имя>"` агента отклонён с командой
-- [ ] Outcome to infra-hq — `reply new-clone-onto-shelf`: версия, что из четырёх пунктов сделано; можно сразу, 0.87.0 вышел 2026-12-28
+- [x] Итог штабу — `reply new-clone-onto-shelf`: версия, что из четырёх пунктов сделано — 2026-12-29: все четыре в 0.87.0
+- [x] Клоны полки, сменившие сервер (письмо `vdx/shelf-clones-changed-server`) — 2026-12-29: `vdx clone --dry-run` с новым
+      адресом назвал каждый из четырёх на прежнем месте и второго не сделал бы: поиск — по remote, не по папке. Не переносим
 
 ## References
 

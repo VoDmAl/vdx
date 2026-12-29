@@ -258,6 +258,7 @@ npm run typecheck
 - `src/shelf.ts`      — `vdx take` / `vdx shelve`: the desk and the shelf, the clone of a remote, the link's place; the steps on the shelf run on every machine within the pause
 - `src/clone.ts`      — `vdx clone`: cloned beside the shelf, renamed into its place; the clone of the same remote found first
 - `src/clone-guard.ts` — `vdx clone --hook`: a `git clone` past the shelf and the desk, read out of a Bash command, refused
+- `src/worktree-guard.ts` — the same hook on `git worktree prune` / `remove`: the record of an agent's tree whose files are on another machine stays
 - `src/plugins.ts`    — `vdx plugins`: the rows, why a zero is not offered, the move for each kind, the table
 - `src/plugins-scan.ts` — one session's transcript read as a stream: what it started with, what it called
 - `src/own.ts`        — a project's own work beside its clone on the shelf (`<place>.own/`), and back

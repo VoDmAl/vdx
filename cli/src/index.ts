@@ -57,6 +57,7 @@ import {
   runAiSessions,
   runAiWatch,
   runAiRemote,
+  runSsh,
   defaultDeps,
   hostLabel,
   expandHome,
@@ -67,6 +68,7 @@ import {
 } from './ai.ts';
 import { runClone } from './clone.ts';
 import { guardClone } from './clone-guard.ts';
+import { guardWorktree } from './worktree-guard.ts';
 import { isConversationId } from './conversations.ts';
 import { defaultMoveDeps, loadProfile, runMove } from './move.ts';
 import { runResume } from './move-resume.ts';
@@ -255,6 +257,9 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 Beside 🎯, the topic of a focused session, the words a letter to
                 it goes by; cut, it stands whole on the line below, and a title
                 that differs on a line of its own (0.87).
+                What it could not read — the profile, tmux, a machine — is a note
+                under it, and then no agent seen is not said to be none running;
+                the project's intercom session is a row too (0.88).
                 Under each row, the command that reaches it from here (0.51); under
                 a finished conversation — the start of a new session
                 for that work instead: focused on its topic, --new for a plain
@@ -273,7 +278,9 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 same line unless state is finished, then a new session); each with
                 lastPersonTurnAt — when you last said something in it (a turn the
                 harness marks yours; the opening prompt of a start an agent made is
-                not) — and lastTurnBy: person, session, or working for an agent mid-turn
+                not) — and lastTurnBy: person, session, or working for an agent mid-turn;
+                silent (machines that did not answer) and notRead (what else was not
+                read, in words, 0.88): with either not empty, no agent is not none
   --find <phrase>
                 Claude Code: the list of the project's conversations whose replies
                 — yours and the agent's — have the phrase, with the text around it:
@@ -361,7 +368,10 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 It also keeps a record of the agent's tmux pane, for --restore,
                 and of any agent pane here that has none (a plain start and
                 --restore do too); --conversation <id> — the conversation the
-                hook says starts. It also sets @vdx_state, as --state does
+                hook says starts. It also sets @vdx_state, as --state does. In an HQ
+                session on a model without an auto-compact window, where the profile sets
+                one for other models, it says so: --model <id> — the model the hook names
+                (after a compact), else the last answer's in the conversation
   --state       for the agent's own session (the vdx plugin's Stop hook): the tmux
                 option @vdx_state of its session — empty (nothing typed since
                 /clear) or finished (a wrap skill of session.wrap_skills, --close
@@ -675,7 +685,10 @@ place: one that broke off leaves nothing under the real name.
 
 The vdx plugin's hook on Bash (vdx clone --hook, the call on stdin) refuses a git clone past the
 shelf and the desk and names this command; a temporary folder, a hidden one and a folder
-inside a project are left alone, and VDX_CLONE_ANYWHERE=1 before git goes around it.
+inside a project are left alone, and VDX_CLONE_ANYWHERE=1 before git goes around it. It also
+refuses a git worktree prune or remove that would delete the record of an agent's worktree
+(.claude/worktrees) whose files are on another machine of the profile, or may be: Syncthing
+carries .git, not those files. VDX_WORKTREE_ANYWAY=1 before git goes around it.
 
 Exit codes: 0 cloned, or a clone is there already; 2 usage or profile error; 3 refused,
 nothing cloned; 4 git failed (nothing is left of the clone), or a link was not made.
@@ -796,7 +809,7 @@ place on every machine, or named as half-way with its folders paused (vdx move -
       'yes',
       'no-input',
     ],
-    values: ['conversation', 'waiting', 'find', 'prompt', 'attach'],
+    values: ['conversation', 'model', 'waiting', 'find', 'prompt', 'attach'],
     optional: ['focused'],
     positionals: 1,
     shorts: { '-y': 'yes' },
@@ -1321,10 +1334,11 @@ function cmdAi(opts: ParsedArgs): void {
   if (opts.flags.check === true) {
     // About the session this runs in — there is nothing to start, and no other machine. The vdx
     // plugin's hook names the conversation that starts (0.46): the record for a restore keeps it.
-    const others = Object.keys(opts.flags).filter((f) => f !== 'check' && f !== 'conversation');
+    // On a model it names (0.88), an HQ session learns whether the profile has an auto-compact window for it.
+    const others = Object.keys(opts.flags).filter((f) => !['check', 'conversation', 'model'].includes(f));
     if (others.length > 0 || opts.cmd !== 'ai') {
       process.stderr.write(
-        `vdx ai: --check takes only the project path and --conversation (not ${opts.cmd !== 'ai' ? opts.cmd : `--${others.join(', --')}`})\n`,
+        `vdx ai: --check takes only the project path, --conversation and --model (not ${opts.cmd !== 'ai' ? opts.cmd : `--${others.join(', --')}`})\n`,
       );
       process.exit(2);
     }
@@ -1333,7 +1347,16 @@ function cmdAi(opts: ParsedArgs): void {
       process.stderr.write(`vdx ai: --conversation takes a conversation id (a UUID), not "${String(id)}"\n`);
       process.exit(2);
     }
-    process.exit(runAiCheck(opts.positionals[0] ?? '.', defaultDeps(), process.pid, id));
+    const model = opts.flags.model;
+    process.exit(
+      runAiCheck(
+        opts.positionals[0] ?? '.',
+        defaultDeps(),
+        process.pid,
+        id,
+        typeof model === 'string' && model ? model : undefined,
+      ),
+    );
   }
   if (opts.flags.state === true) {
     // About the session this runs in, from its Stop hook: one tmux option, nothing printed.
@@ -1441,6 +1464,10 @@ function cmdAi(opts: ParsedArgs): void {
       process.exit(2);
     }
     process.exit(runAiClose(opts.positionals[0] ?? '.', waiting, defaultDeps()));
+  }
+  if (opts.flags.model !== undefined) {
+    process.stderr.write('vdx ai: --model goes with --check; the model a start uses is in the profile\n');
+    process.exit(2);
   }
   const conversation = typeof opts.flags.conversation === 'string' ? opts.flags.conversation : undefined;
   if (conversation !== undefined && !isConversationId(conversation)) {
@@ -1604,10 +1631,20 @@ async function cmdPlugins(opts: ParsedArgs): Promise<void> {
 
 function cmdClone(opts: ParsedArgs): void {
   if (opts.flags['hook'] === true) {
-    // On every `git clone` an agent runs: whatever goes wrong here, the command runs.
+    // On every `git clone` and `git worktree` an agent runs: whatever goes wrong here, the command runs.
     const environment = loadProfile('clone', moveDeps());
-    const answer =
-      environment && guardClone(fs.readFileSync(0, 'utf8'), environment, { env: process.env, home: os.homedir() });
+    if (!environment) return;
+    const input = fs.readFileSync(0, 'utf8');
+    const deps = { env: process.env, home: os.homedir() };
+    const self = hostLabel().toLowerCase();
+    const machines = (environment.session?.machines ?? []).filter((m) => m.toLowerCase() !== self);
+    // The hook has 10 s in all, and past them the command runs: a machine that is slow to answer has not answered.
+    const until = Date.now() + 7_000;
+    const ask = (machine: string, script: string) => {
+      const left = Math.min(4_000, until - Date.now());
+      return left < 500 ? null : runSsh(['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', machine, script], true, left);
+    };
+    const answer = guardClone(input, environment, deps) ?? guardWorktree(input, { ...deps, machines, ask });
     if (answer) process.stdout.write(answer + '\n');
     return;
   }

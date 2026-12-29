@@ -6,7 +6,7 @@
 
 ---
 
-## Где мы (2026-10-22)
+## Где мы (2026-12-29)
 
 - **CLI** `@vodmal/vdx-cli@0.87.0` — в npm с 2026-12-28 (`e5c3b00`), Node 22 и
   новее; на m3 и lft — 0.87.0 с 2026-12-28 (не проверены вживую `--done`, `PATH` и сверка флагов — infra-hq на ближайших шагах); в 0.87.0: тема у 🎯 в `--list`, вложенный `claude`, `'~/…'`, `--done`, `vdx clone`, `vdx plugins`, `PATH` агента без `bin` плагинов запускающего, сверка флагов без слов промпта и причина в «Syncthing cannot tell» (`clone-onto-shelf`); плагин 0.16.7 (2026-12-24: хук `clone-place.sh` — `git clone` мимо стола и полки, молчит, пока vdx не знает `clone`; 0.16.6, 2026-12-24: `session-state.sh` не трогает `@vdx_state` из вложенного `claude`; 0.16.5, 2026-12-24: хук `agent-binary.sh` — агент на стёртом файле claude; скилл `vdx-ai` — шаг штаба себя не закрывает, тема владельца — его первая реплика; 0.16.4, 2026-12-24: скилл `vdx-ai` — строку `--conversation` законченного разговора владельцу не отдавать; 0.16.3, 2026-12-07: скилл `new-project` — класс `content`, для vdx 0.84+; 0.16.2, 2026-12-03: скилл `vdx-ai` — `--new` без вопроса о другой машине; 0.16.1 — без HQ и intercom; 0.16.0, 2026-11-29: SessionStart зовёт `vdx audit --check` при vdx 0.76+, скилл `new-project` — стандарт нового проекта; 0.15.16, 2026-11-27: хук темы focused-сессии
@@ -58,7 +58,7 @@
 | Кристалл | Статус | Что открыто |
 |---|---|---|
 | [move-finishes-or-rolls-back](docs/tasks/move-finishes-or-rolls-back/workitem.md) | ready 2026-12-20, **первым** | `vdx move`/`take`/`shelve` после сбоя `mv`, сигнала или Ctrl-C оставляет машины в разном состоянии, а доверие Claude Code переносит только на своей; три письма infra-hq, их остаток переносов ждёт выпуска |
-| [clone-onto-shelf](docs/tasks/clone-onto-shelf/workitem.md) | in-progress с 2026-12-24 | `vdx clone` — новый клон сразу на полку или стол, строка на старте, хук на `git clone` мимо них — в `main`; открыто: выпуск и проверка после него, письма, слово владельца о `vdx rename` (рекомендация — не нужен) |
+| [clone-onto-shelf](docs/tasks/clone-onto-shelf/workitem.md) | in-progress с 2026-12-24 | `vdx clone` — новый клон сразу на полку или стол, строка на старте, хук на `git clone` мимо них — в 0.87.0, письма закрыты; открыто: слово владельца о `vdx rename` (рекомендация — не нужен) |
 | [cmux-sidebar-all-tmux-sessions](docs/tasks/cmux-sidebar-all-tmux-sessions/workitem.md) | in-progress с 2026-11-26 | наблюдатель `vdx ai --watch`: зеркало сессий tmux во вкладках cmux; занятый pid (#6), `--restore` по `watch.json` (#4), описания и группы вкладок (#5), дом вместо каталога проекта — в `main`, выйдут в 0.86.0 (DL #8); открыто: проверка на настоящем cmux после выпуска, письма nas-info с версией, группа вкладок `vdx ai` (#8) |
 | [agent-binary-replaced](docs/tasks/agent-binary-replaced/workitem.md) | done 2026-12-28 | хук: агент на файле, который стёрло обновление claude-code, называет причину и предлагает `vdx ai --restart` — плагин 0.16.5 (DL #3, #4); на настоящем обновлении проверено 28.12 на lft |
 | [new-project-standard](docs/tasks/new-project-standard/workitem.md) | in-progress с 2026-11-28 | стандарт проекта (просьба владельца через og-image-generator): стандарт — рубрика и `vdx audit`, audit обязателен в новом проекте (DL #2); ТЗ — [docs/new-project-standard.md](docs/new-project-standard.md), D15 (DL #4); все пять выпусков вышли: сет v1.20.1–v1.21.0, CLI 0.73–0.76, плагин 0.16.0 — «What next», класс `site`/`sandbox`, `branch-protection` — путь к пользователям (DL #7–#9), `vdx audit --check` в хуке, скилл `new-project`; сайты переводятся письмами штабам (DL #12); открыто: итоги infra-hq (разворот зеркала и перевод четырёх сайтов), t23b-program, mediko; плагин 0.16.0 на станциях вживую |
@@ -110,7 +110,12 @@
 
 ### Следующий выпуск CLI
 
-В `main` после 0.87.0 для CLI ничего не ждёт.
+В `main` после 0.87.0 — 0.88.0 (minor; выпускает владелец, строку даёт штаб): `--list` говорит, чего не прочёл, и видит
+сессию intercom этой машины, старт без профиля на отключённом диске — вопрос или отказ (`vdx-ai-predictable` DL #38); хук на
+`git worktree prune`/`remove` (DL #39); строка `⚠` для HQ на модели без окна автокомпакта (`session-effort` Sidetrack #2);
+`@vdx_opening` нового разговора в своей панели (`hq-session-mode` Sidetrack #11). Плагин 0.16.8 — с ним же, молчит при vdx до
+0.88. После выпуска: ответ на письмо `vdx-by-remote-start-and-opening-hash-outcome-outcome` с версией и живые проверки —
+Next actions этих кристаллов.
 
 Дальше — P2+ (переход на открытую вкладку cmux); nas-info ставит `--restore` в свой `tmux-server.sh` (срока нет).
 Проверка зоны ZeroTier, которую профиль называет личной, — у nas-info на nyc с 2026-11-27 (`cloudflare.zt_zone`,

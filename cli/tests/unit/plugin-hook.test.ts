@@ -147,6 +147,20 @@ describe('plugin SessionStart hook', () => {
     }
   });
 
+  it('from 0.88 names the model too, when the input has one — after a compact (session-effort Sidetrack #2)', () => {
+    const check = (version: string, input: object) => {
+      fs.rmSync(log, { force: true });
+      expect(run({ STUB_VERSION: version }, true, JSON.stringify(input)).status).toBe(0);
+      return calls().split('\n')[0];
+    };
+    const plain = `ai --check /projects/my project --conversation ${ID.a}`;
+    const compact = { session_id: ID.a, source: 'compact', model: 'claude-one-5[1m]' };
+    expect(check('0.88.0', compact)).toBe(`${plain} --model claude-one-5[1m]`);
+    expect(check('0.87.0', compact)).toBe(plain);
+    expect(check('0.88.0', { session_id: ID.a, source: 'startup' })).toBe(plain);
+    expect(check('0.88.0', { ...compact, model: 'x; rm' })).toBe(plain);
+  });
+
   it('is silent without vdx, and when the check has nothing to say', () => {
     expect(run({ STUB_VERSION: '0.18.0' }, false).stdout).toBe('');
     expect(run({ STUB_VERSION: '0.18.0', STUB_SILENT: '1' }).stdout).toBe('');

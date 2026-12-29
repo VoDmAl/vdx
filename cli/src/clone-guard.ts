@@ -24,6 +24,24 @@ interface Word {
   known: boolean;
 }
 
+/** Where a command line starts: its folder, null — not known; the home; the variables the shell has. */
+interface Shell {
+  cwd: string | null;
+  home: string;
+  vars: Record<string, string | undefined>;
+  /** Set before the shell that runs the line: `X=1 bash -c '…'`. */
+  own?: Record<string, string>;
+}
+
+/** One command of a line, as it runs. */
+interface Ran {
+  verb: string;
+  args: Word[];
+  cwd: string | null;
+  /** The variables set before it, for it alone. */
+  own: Record<string, string>;
+}
+
 export interface StrayClone {
   url: string | null;
   /** The folder the clone would make. */
@@ -56,17 +74,25 @@ const CLONE_VALUES = new Set([
   ...['--separate-git-dir', '--server-option', '--bundle-uri', '--ref-format', '--revision'],
 ]);
 
-/** Every `git clone` and `gh repo clone` of a server's repository in a shell command, with the folder it makes. */
-export function clonesIn(
-  command: string,
-  start: { cwd: string | null; home: string; vars: Record<string, string | undefined> },
-): StrayClone[] {
-  const found: StrayClone[] = [];
-  const vars = { ...start.vars };
-  let cwd = start.cwd;
-  const outer: (string | null)[] = [];
-  let words: Word[] = [];
+/** A git call: its subcommand, the words after it, and the folder it is about (`-C`); null — not one. */
+export function gitCall(ran: Ran): { sub: string; args: Word[]; base: string | null } | null {
+  if (ran.verb !== 'git') return null;
+  const { args } = ran;
+  let base = ran.cwd;
+  let i = 0;
+  for (; args[i]?.text.startsWith('-'); i++) {
+    const option = args[i]!.text;
+    if (!GIT_VALUES.has(option)) continue;
+    const value = args[++i];
+    if (option === '-C')
+      base = value?.known && (base || path.isAbsolute(value.text)) ? path.resolve(base ?? '/', value.text) : null;
+  }
+  return args[i] ? { sub: args[i]!.text, args: args.slice(i + 1), base } : null;
+}
 
+/** Every `git clone` and `gh repo clone` of a server's repository in a shell command, with the folder it makes. */
+export function clonesIn(command: string, start: Shell): StrayClone[] {
+  const found: StrayClone[] = [];
   const clone = (args: Word[], base: string | null, repoOf: (w: Word) => string | null) => {
     const rest: Word[] = [];
     for (let i = 0; i < args.length; i++) {
@@ -86,17 +112,36 @@ export function clonesIn(
     if (!path.isAbsolute(name) && !base) return;
     found.push({ url, folder: path.resolve(base ?? '/', name) });
   };
+  commandsIn(command, start, (ran) => {
+    if (ran.own[ANYWHERE]) return;
+    const { verb, args, cwd } = ran;
+    if (verb === 'gh' && args[0]?.text === 'repo' && args[1]?.text === 'clone')
+      clone(args.slice(2), cwd, (w) =>
+        isRemoteUrl(w.text) ? w.text : /^[\w.-]+\/[\w.-]+$/.test(w.text) ? `https://github.com/${w.text}.git` : null,
+      );
+    const git = gitCall(ran);
+    if (git?.sub === 'clone') clone(git.args, git.base, (w) => (isRemoteUrl(w.text) ? w.text : null));
+  });
+  return found;
+}
+
+/** Every command a shell line runs, in its order — a `bash -c '…'` opened; what only the shell knows stays unknown. */
+export function commandsIn(command: string, start: Shell, visit: (ran: Ran) => void): void {
+  const vars = { ...start.vars };
+  let cwd = start.cwd;
+  const outer: (string | null)[] = [];
+  let words: Word[] = [];
 
   const run = () => {
     const cmd = words;
     words = [];
-    let here = false;
+    const own = { ...start.own };
     for (;;) {
       const w = cmd[0];
       if (!w) return;
       const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(w.text);
       if (set) {
-        if (set[1] === ANYWHERE && set[2]) here = true;
+        own[set[1]!] = set[2]!;
         // Only a word of its own stays for the next commands; before a command it is that command's.
         if (cmd.every((x) => /^[A-Za-z_]\w*=/.test(x.text))) vars[set[1]!] = w.known ? set[2] : undefined;
       } else if (w.text === 'timeout') {
@@ -114,30 +159,13 @@ export function clonesIn(
       else cwd = path.resolve(cwd ?? '/', to.text);
       return;
     }
-    if (here) return;
     if (SHELLS.has(verb)) {
       const c = args.findIndex((a) => /^-[a-z]*c$/.test(a.text));
       const script = c < 0 ? undefined : args[c + 1];
-      if (script) found.push(...clonesIn(script.text, { cwd, home: start.home, vars }));
+      if (script) commandsIn(script.text, { cwd, home: start.home, vars, own }, visit);
       return;
     }
-    if (verb === 'gh' && args[0]?.text === 'repo' && args[1]?.text === 'clone') {
-      clone(args.slice(2), cwd, (w) =>
-        isRemoteUrl(w.text) ? w.text : /^[\w.-]+\/[\w.-]+$/.test(w.text) ? `https://github.com/${w.text}.git` : null,
-      );
-      return;
-    }
-    if (verb !== 'git') return;
-    let base = cwd;
-    let i = 0;
-    for (; args[i]?.text.startsWith('-'); i++) {
-      const option = args[i]!.text;
-      if (!GIT_VALUES.has(option)) continue;
-      const value = args[++i];
-      if (option === '-C')
-        base = value?.known && (base || path.isAbsolute(value.text)) ? path.resolve(base ?? '/', value.text) : null;
-    }
-    if (args[i]?.text === 'clone') clone(args.slice(i + 1), base, (w) => (isRemoteUrl(w.text) ? w.text : null));
+    visit({ verb, args, cwd, own });
   };
 
   // A here-document is another program's text, not commands.
@@ -227,7 +255,6 @@ export function clonesIn(
   }
   endWord();
   run();
-  return found;
 }
 
 /** The project a folder lies in: the nearest folder above it with `.git` — but not the home, nor one that holds it. */

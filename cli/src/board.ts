@@ -153,6 +153,8 @@ export interface BoardInput {
   behind?: Map<string, string>;
   /** Machines that did not answer: what runs there is not known. */
   silent?: string[];
+  /** What could not be read here, each said as a note: with any of it the list does not say that nothing runs. */
+  notRead?: string[];
   /** The profile's machines, this one among them: with two or more, a conversation can go on on another one. */
   machines?: string[];
   /** How many conversations nobody runs to show; `all` — every one. */
@@ -614,9 +616,15 @@ export function buildBoard(input: BoardInput): Board {
     ? `${input.project} — ${quoted(input.find.phrase)} in ${rows.length} of ${input.find.searched} conversations`
     : input.project;
   const head = legend ? `${bold(title)}   runs on: ${legend}` : bold(title);
-  const nothing = live.length === 0 && !input.find ? ['nothing runs now'] : [];
+  // Said as a fact only when everything was read: by this line an HQ takes a project for free (DL #38).
+  const partly = (input.silent?.length ?? 0) + (input.notRead?.length ?? 0) > 0;
+  const nothing =
+    live.length === 0 && !input.find
+      ? [partly ? 'nothing seen running, but not everything could be read — see the notes' : 'nothing runs now']
+      : [];
   const behind = input.behind?.size ?? 0;
   const notes = [
+    ...(input.notRead ?? []).map((n) => `  note: ${n}`),
     ...(input.silent ?? []).map((m) => `  note: ${m} does not answer over ssh — what runs there is not known`),
     ...(behind
       ? [

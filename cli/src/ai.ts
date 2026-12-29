@@ -23,6 +23,7 @@ import {
   claudeConfigDir,
   latestPerMachine,
   listConversations,
+  lastModel,
   liveConversationId,
   liveSessionsHere,
   liveStartedAt,
@@ -34,6 +35,7 @@ import {
   machineOf,
   conversationById,
   conversationFiles,
+  unreadFolders,
   copyAhead,
   findInConversations,
   isEmpty,
@@ -353,7 +355,36 @@ export function resolveEnvironmentPath(
   const explicit = env[ENVIRONMENT_ENV_VAR];
   if (explicit) return path.resolve(explicit.replace(/^~(?=$|\/)/, home));
   const user = path.join(home, USER_ENVIRONMENT_FILE);
-  return fs.existsSync(user) ? user : null;
+  // The entry itself, not what it leads to: a link to a disk that is gone is a profile vdx cannot read, not a machine
+  // without one. Read as none, `--list` of 2026-12-25 looked into no tmux, asked no machine and wrote «nothing runs
+  // now» beside a live HQ session (vdx-ai-predictable DL #38).
+  try {
+    fs.lstatSync(user);
+    return user;
+  } catch (e) {
+    return at(e, 'code') === 'ENOENT' ? null : user;
+  }
+}
+
+/** The first part of the way to `file`, links followed, that is not there; null — all of it is, or nobody can tell. */
+export function missingPart(file: string): string | null {
+  let done: string = path.sep;
+  let rest = path.resolve(file).split(path.sep).filter(Boolean);
+  for (let links = 0; rest.length > 0 && links < 40;) {
+    const next = path.join(done, rest.shift()!);
+    try {
+      if (!fs.lstatSync(next).isSymbolicLink()) {
+        done = next;
+        continue;
+      }
+      rest = [...path.resolve(done, fs.readlinkSync(next)).split(path.sep).filter(Boolean), ...rest];
+      done = path.sep;
+      links++;
+    } catch (e) {
+      return at(e, 'code') === 'ENOENT' ? next : null;
+    }
+  }
+  return null;
 }
 
 /** Parse and validate a profile. Throws with the offending key named. */
@@ -549,12 +580,20 @@ export function parseEnvironment(text: string, source: string): Environment {
   return envDoc;
 }
 
+/** The profile is there and its text cannot be read — unlike one that reads and is wrong. */
+class ProfileUnread extends Error {}
+
 export function loadEnvironment(file: string): Environment {
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    throw new Error(`cannot read profile ${file}: ${str(at(e, 'code')) ?? errorMessage(e)}`, { cause: e });
+    const missing = missingPart(file);
+    throw new ProfileUnread(
+      `cannot read profile ${file}: ${str(at(e, 'code')) ?? errorMessage(e)}` +
+        (missing && missing !== file ? ` — it leads to ${missing}, which is not there (a disk not mounted?)` : ''),
+      { cause: e },
+    );
   }
   return parseEnvironment(text, file);
 }
@@ -740,6 +779,26 @@ export function mergeSettings(args: string[]): string[] {
   });
 }
 
+/** A model as Claude Code keys its settings: without the date tail and `[1m]`. */
+const modelKey = (model: string): string => model.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '');
+
+/**
+ * The models `--settings` of these args gives an auto-compact window of their own (`modelSettings.<model>.
+ * autoCompactWindow`); empty — none, or the settings are a file's path.
+ */
+function modelsWithWindow(args: string[]): string[] {
+  const i = args.indexOf('--settings');
+  let settings: unknown;
+  try {
+    settings = JSON.parse(args[i + 1] ?? '');
+  } catch {
+    return [];
+  }
+  const models = i < 0 ? undefined : at(settings, 'modelSettings');
+  if (!isPlainObject(models)) return [];
+  return Object.keys(models).filter((m) => at(models[m], 'autoCompactWindow') !== undefined);
+}
+
 /**
  * One word for sh and zsh alike. `=` leads a word only in quotes: zsh expands a bare `=word` to the
  * path of the command `word` (`tmux attach -t =arch@lft` → «zsh: arch@lft not found», space-hq 2026-11-05).
@@ -872,7 +931,8 @@ export function findAgentPanes(
   const root = realpathOr(projectRoot);
   const found: AgentPane[] = [];
   for (const pane of panes) {
-    if (!isInside(realpathOr(pane.cwd), root)) continue;
+    // An empty path resolves to the directory vdx itself stands in: a pane tmux knows no directory of is nobody's here.
+    if (!pane.cwd || !isInside(realpathOr(pane.cwd), root)) continue;
     const proc = processTree(procs, pane.panePid).find((p) => isAgentProcess(p, command));
     if (proc) found.push({ pane, proc });
   }
@@ -1158,6 +1218,18 @@ export class Tmux {
     }
   }
 
+  /** Why the panes cannot be read, in tmux's words; null — they can, or no server is running and there are none. */
+  unread(): string | null {
+    try {
+      this.run(['list-panes', '-a', '-F', '#{pane_id}']);
+      return null;
+    } catch (e) {
+      if (at(e, 'code') === 'ENOENT') return null;
+      const said = (str(at(e, 'stderr')) ?? '').trim().split('\n')[0] || errorMessage(e);
+      return /^no server running|\(No such file or directory\)|\(Connection refused\)/.test(said) ? null : said;
+    }
+  }
+
   /** Every pane on the server; none when no server is running. */
   panes(): PaneInfo[] {
     const out = this.tryRun(['list-panes', '-a', '-F', PANE_FORMAT]);
@@ -1414,7 +1486,11 @@ export function openingHash(opening: readonly string[]): string | null {
 function setPaneStart(tmux: Tmux, paneId: string, mark: StartMark, opening: string | null): void {
   tmux.tryRun(['set-option', '-p', '-t', paneId, BY_OPTION, mark.by ?? '']);
   tmux.tryRun(['set-option', '-p', '-t', paneId, BY_SESSION_OPTION, (mark.by && mark.from) || '']);
-  tmux.tryRun(['set-option', '-p', '-t', paneId, OPENING_OPTION, (mark.by && opening) || '']);
+  setPaneOpening(tmux, paneId, mark.by && opening);
+}
+
+function setPaneOpening(tmux: Tmux, paneId: string, opening: string | null): void {
+  tmux.tryRun(['set-option', '-p', '-t', paneId, OPENING_OPTION, opening ?? '']);
 }
 
 function paneOption(tmux: Tmux, paneId: string, option: string): string {
@@ -1572,7 +1648,11 @@ function machineLag(deps: AiDeps, pid: number, projectRoot: string, command: str
   });
 }
 
-function runSsh(args: string[], capture: boolean, timeoutMs?: number): { status: number; stdout: string } | null {
+export function runSsh(
+  args: string[],
+  capture: boolean,
+  timeoutMs?: number,
+): { status: number; stdout: string } | null {
   const res = spawnSync('ssh', args, {
     stdio: capture ? ['ignore', 'pipe', 'ignore'] : 'inherit',
     encoding: 'utf8',
@@ -2703,6 +2783,8 @@ export interface RemoteReport {
   ips?: string[];
   /** Asked about the home folder (vdx 0.65+): every tmux session here, for the list of `~` (DL #32). */
   tmux?: SessionFact[];
+  /** What this machine could not read (vdx 0.88+), as its own list notes it. */
+  notRead?: string[];
 }
 
 /** What another machine answered: always the live sessions; the report when its vdx gives one. */
@@ -2839,6 +2921,89 @@ function stayIfPersonWrote(deps: AiDeps, pane: string, c: Conversation): boolean
   return true;
 }
 
+/** The process runs below another agent's: the `claude -p` its Bash ran, not a session of its own. */
+function insideAgent(procs: ProcInfo[], pid: number, command: string): boolean {
+  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  const seen = new Set<number>([pid]);
+  for (let p = byPid.get(byPid.get(pid)?.ppid ?? 0); p && !seen.has(p.pid); p = byPid.get(p.ppid)) {
+    if (isAgentProcess(p, command)) return true;
+    seen.add(p.pid);
+  }
+  return false;
+}
+
+/**
+ * The project's live sessions here that none of `panes` stands for, by Claude Code's own session files.
+ *
+ * Outside tmux there is no pane to attach to, and a second session in its conversation would write to it — continued
+ * only after a yes (take). One whose file names a tmux pane is here when the look into tmux gave no such pane: tmux
+ * did not answer, or knows no directory of it. Left out without a word, a live agent read as nobody (DL #38). Not one
+ * inside another agent — its Bash's `claude -p` carries that agent's pane — nor a pid some other process has now.
+ */
+function paneless(
+  panes: AgentPane[],
+  plan: LaunchPlan,
+  deps: AiDeps,
+  procs: ProcInfo[],
+  /** The project's transcripts here, by conversation. */
+  files: { has: (id: string) => boolean },
+  wrapSkills: readonly string[],
+  modeOf: ModeOf,
+): AgentFact[] {
+  const pids = new Set(panes.map((a) => a.proc.pid));
+  const ids = new Set(panes.map((a) => a.pane.paneId));
+  const unseen = (l: LiveSession) =>
+    !ids.has(l.tmux?.match(/%\d+$/)?.[0] ?? '') &&
+    procs.some((p) => p.pid === l.pid && isAgentProcess(p, plan.command)) &&
+    !insideAgent(procs, l.pid, plan.command);
+  return (deps.liveHere ?? (() => liveSessionsHere(deps.env, deps.home)))()
+    .filter((l) => !pids.has(l.pid))
+    .filter((l) => files.has(l.conversation) || runsInProject(l, deps.home, plan.projectRoot, deps.home))
+    .filter((l) => !l.tmux || unseen(l))
+    .map((l) => {
+      const c = conversationById({
+        env: deps.env,
+        home: deps.home,
+        projectRoot: plan.projectRoot,
+        id: l.conversation,
+        wrapSkills,
+      });
+      return {
+        machine: plan.host,
+        session: l.tmux?.replace(/:.*$/, '') ?? null,
+        pid: l.pid,
+        conversation: l.conversation,
+        status: l.status,
+        activeAt: liveSessionFile(deps.env, deps.home, l.pid)?.activeAt ?? null,
+        draft: 0,
+        focused: modeOf.focused(l.pid),
+        topic: c?.topic ?? null,
+        mail: modeOf.mail(l.pid) || (c?.mail ?? false),
+        hq: modeOf.hq(l.pid) || (c?.hq ?? false),
+        // One in tmux: which terminals show it, tmux did not say.
+        openAt: l.tmux ? [] : [plan.host],
+        title: c?.title ?? null,
+        ...transcriptFacts(c, false),
+      };
+    });
+}
+
+/** What a list on this machine could not read: with any of it, «nobody runs» is not what vdx saw (DL #38). */
+function listNotRead(prepared: Prepared, looksInTmux: boolean, deps: AiDeps): string[] {
+  const { unread, environment, projectRoot } = prepared;
+  const tmux = looksInTmux ? deps.tmux.unread() : null;
+  return [
+    ...(unread
+      ? [`${unread}: the other machines it names were not asked, nor its sessions' marks (\`finished\`) known`]
+      : []),
+    ...(tmux ? [`tmux does not answer (${tmux}): what runs in it is known by Claude Code's session files alone`] : []),
+    ...(!looksInTmux && environment.session?.multiplexer === 'tmux'
+      ? ["tmux is not on this PATH: what runs in it is known by Claude Code's session files alone"]
+      : []),
+    ...unreadFolders({ env: deps.env, home: deps.home, projectRoot }),
+  ];
+}
+
 /** The agent's own tmux pane, as the hook's environment names it; null — not in tmux. */
 function ownPane(env: NodeJS.ProcessEnv): string | null {
   const pane = env['TMUX_PANE']?.trim();
@@ -2908,23 +3073,29 @@ export function runAiReport(pathArg: string, deps: AiDeps): number {
   const { plan, environment } = prepared;
   const wrapSkills = environment.session?.wrap_skills ?? [];
   const procs = deps.processes();
-  const agents = deps.tmux.available() ? findAgentPanes(deps.tmux.panes(), procs, plan.projectRoot, plan.command) : [];
+  const looksInTmux = deps.tmux.available();
+  const agents = looksInTmux ? findAgentPanes(deps.tmux.panes(), procs, plan.projectRoot, plan.command) : [];
   const files = conversationFiles({ env: deps.env, home: deps.home, projectRoot: plan.projectRoot });
   const ids = new Set(files.map((f) => path.basename(f.file, '.jsonl')));
+  const modeOf: ModeOf = {
+    focused: deps.agentFocused ?? processFocused,
+    mail: deps.agentMail ?? ((pid) => processMode(pid) === 'mail'),
+    hq: hqOf(deps),
+  };
   const report: RemoteReport = {
     vdx: deps.version ?? '',
     machine: plan.host,
     home: deps.home,
     sessions: (deps.liveHere ?? (() => liveSessionsHere(deps.env, deps.home)))(),
-    agents: agentFacts(agents, plan, deps, procs, wrapSkills, {
-      focused: deps.agentFocused ?? processFocused,
-      mail: deps.agentMail ?? ((pid) => processMode(pid) === 'mail'),
-      hq: hqOf(deps),
-    }),
+    agents: [
+      ...agentFacts(agents, plan, deps, procs, wrapSkills, modeOf),
+      ...paneless(agents, plan, deps, procs, ids, wrapSkills, modeOf),
+    ],
     typed: [...typedHere(deps.env, deps.home, ids)],
     history: [...historyMarks(deps.env, deps.home, ids)].map(([id, m]) => ({ id, ...m })),
     transcripts: files.map((f) => ({ id: path.basename(f.file, '.jsonl'), mtime: f.updated.getTime(), size: f.size })),
     ips: (deps.addresses ?? ownAddresses)(),
+    notRead: listNotRead(prepared, looksInTmux, deps),
     ...(realpathOr(plan.projectRoot) === realpathOr(deps.home) ? { tmux: sessionFactsHere(deps, plan.host) } : {}),
   };
   deps.out(JSON.stringify(report) + '\n');
@@ -3344,8 +3515,12 @@ function boardStart(
   plan: LaunchPlan,
   deps: AiDeps,
   local: AgentPane[],
-  /** The project's HQ session here: a row of the list, its number attaches to it as it is. */
-  hqPanes: AgentPane[],
+  /**
+   * The project's HQ and intercom sessions here. The HQ session is a row whose number attaches to it as it is; the
+   * intercom one a row with no number, as another machine's is: left out, a project where only it worked read
+   * «nothing runs now» (vdx-ai-predictable DL #38).
+   */
+  asidePanes: AgentPane[],
   procs: ProcInfo[],
   wrapSkills: readonly string[],
   modeOf: ModeOf,
@@ -3358,13 +3533,19 @@ function boardStart(
    * What a fall took down, in the list's words: notes for under it (other projects'), the panel of `r` in the
    * picker, and what `r` brings back.
    */
-  lostWords: { footnotes: string[]; restoreDetail: string[]; what?: string } = { footnotes: [], restoreDetail: [] },
+  lostWords: {
+    footnotes: string[];
+    restoreDetail: string[];
+    what?: string;
+    /** What the list could not read, each said as a note and in `--json`. */
+    notRead?: string[];
+  } = { footnotes: [], restoreDetail: [] },
   /** `--list --json`: the rows as JSON instead of the list. */
   json = false,
 ): BoardOutcome {
   const k = conversationContext(plan, deps, wrapSkills);
   const here = agentFacts(local, plan, deps, procs, wrapSkills, modeOf);
-  const paneOf = new Map([...local, ...hqPanes].map((a) => [a.proc.pid, a]));
+  const paneOf = new Map([...local, ...asidePanes].map((a) => [a.proc.pid, a]));
   const copy = (id: string | null) =>
     id ? conversationById({ env: deps.env, home: deps.home, projectRoot: plan.projectRoot, id, wrapSkills }) : null;
   const there: AgentFact[] = [];
@@ -3420,32 +3601,7 @@ function boardStart(
     }
   }
   const machineOf = (c: Conversation) => behind.get(c.id) ?? k.machine(c) ?? typedOn.get(c.id) ?? null;
-  // Claude Code running here outside tmux: no pane to attach to, and a second session in its
-  // conversation would write to it — continued only after a yes (take).
-  const outside: AgentFact[] = (deps.liveHere ?? (() => liveSessionsHere(deps.env, deps.home)))()
-    .filter((l) => !paneOf.has(l.pid) && !local.some((a) => a.proc.pid === l.pid))
-    .filter((l) => files.has(l.conversation) || runsInProject(l, deps.home, plan.projectRoot, deps.home))
-    .filter((l) => !l.tmux)
-    .map((l) => {
-      const c = copy(l.conversation);
-      const live = liveSessionFile(deps.env, deps.home, l.pid);
-      return {
-        machine: plan.host,
-        session: null,
-        pid: l.pid,
-        conversation: l.conversation,
-        status: l.status,
-        activeAt: live?.activeAt ?? null,
-        draft: 0,
-        focused: modeOf.focused(l.pid),
-        topic: c?.topic ?? null,
-        mail: c?.mail ?? false,
-        hq: c?.hq ?? false,
-        openAt: [plan.host],
-        title: c?.title ?? null,
-        ...transcriptFacts(c, false),
-      };
-    });
+  const outside = paneless([...paneOf.values()], plan, deps, procs, files, wrapSkills, modeOf);
   // `?` — a terminal over ssh from a machine nothing names: the attaches of a vdx older than 0.44
   // carry no seat mark. When the profile has one machine besides the agent's, it is that one.
   const machinesAll = [plan.host, ...plan.machines];
@@ -3499,7 +3655,7 @@ function boardStart(
   const owners = new Map((deps.addresses ?? ownAddresses)().map((ip) => [ip, plan.host] as const));
   for (const [m, r] of k.reach) for (const ip of r?.report?.ips ?? []) owners.set(ip, m);
   const agents = nameSeats(
-    [...here, ...agentFacts(hqPanes, plan, deps, procs, wrapSkills, modeOf), ...outside, ...there],
+    [...here, ...agentFacts(asidePanes, plan, deps, procs, wrapSkills, modeOf), ...outside, ...there],
     owners,
   ).map(seatOf);
   const working = agents.filter((a) => !a.mail && !a.hq);
@@ -3708,9 +3864,14 @@ function boardStart(
         : 'new work in a new session';
     return `finished — ${what}: ${newWorkOf(c)}`;
   };
+  const notRead = [
+    ...(lostWords.notRead ?? []),
+    ...[...k.reach].flatMap(([m, r]) => (r?.report?.notRead ?? []).map((n) => `on ${m}, ${n}`)),
+  ];
   // At a terminal the list is a table: titles bold, commands dim, captions cut to its width.
   const look = {
     ...lostWords,
+    notRead,
     command: reachOf,
     color: deps.interactive && !deps.env['NO_COLOR'],
     columns: deps.interactive ? deps.columns : undefined,
@@ -3792,6 +3953,8 @@ function boardStart(
       machine: plan.host,
       seat: plan.seat,
       silent: [...k.reach].filter(([, r]) => r === null).map(([m]) => m),
+      // Not empty — `agents` may lack some that run: what of it could not be read, in words.
+      notRead,
       agents: agents.map((a) => {
         const state = agentState(a);
         const t = turns(conversationOf(a));
@@ -3932,7 +4095,11 @@ function boardStart(
   // At a terminal, the plain cases: nothing to choose, and nothing a terminal at this seat
   // shows already. A search is a choice, and so is what tmux took down.
   const plain = find === undefined && restore === 0 && hqToPick.length === 0;
-  const only = working.length === 1 && plain ? working[0]! : null;
+  // One outside tmux on another machine has nothing to attach to: a row of the list, not where a start goes by itself.
+  const only =
+    working.length === 1 && plain && (working[0]!.session !== null || sameMachine(working[0]!.machine, plan.host))
+      ? working[0]!
+      : null;
   if (only && !openAtSeat(only, plan.seat)) {
     const where = sameMachine(only.machine, plan.host) ? (k.atSeat ? 'here' : `on ${plan.host}`) : `on ${only.machine}`;
     return outcomeOf({ kind: 'agent', agent: only }, [
@@ -4100,6 +4267,26 @@ interface Prepared {
   plan: LaunchPlan;
   /** The same plan for a focused session or a plain one; `hq` — for the HQ session, picked on the list. */
   replan: (focused: boolean, hq?: boolean) => LaunchPlan;
+  /**
+   * Why the profile could not be read; null — it was, or there is none. The plan is then the one of a machine without
+   * a profile: enough to look at what runs, and to be said there; a start stops at it (`refusesUnread`).
+   */
+  unread: string | null;
+}
+
+/**
+ * A start does not go on by itself without the flags, the tmux and the machines of a profile that is there and does not
+ * read: at a terminal the person says so (Enter — nothing starts), without one it stops.
+ */
+function refusesUnread(prepared: Prepared, opts: AiOptions, deps: AiDeps): boolean {
+  if (prepared.unread === null) return false;
+  deps.log(`vdx ai: ${prepared.unread}`);
+  if (asks(deps) && !opts.dryRun) {
+    const answer = deps.ask(`Start without it — a plain ${prepared.plan.command}, no flags, no tmux? [y/N]: `);
+    if (/^y(es)?$/i.test(answer?.trim() ?? '')) return false;
+  }
+  deps.log('nothing started');
+  return true;
 }
 
 /** The project, the profile and the launch plan for `pathArg`; an exit code when there is none. */
@@ -4110,17 +4297,28 @@ function prepare(pathArg: string, deps: AiDeps, focused = false, intercom = fals
   const projectRoot = resolveProjectRoot(typed);
   if (!projectRoot) {
     log(`vdx ai: ${path.resolve(typed)} is not a directory`);
+    // `git worktree list` names it on every machine: `.git` goes between them, the files of these trees do not (DL #39).
+    const tree = /^(.+)\/\.claude\/worktrees\/[^/]+/.exec(path.resolve(typed));
+    if (tree && fs.existsSync(tree[1]!))
+      log(
+        `  an agent's worktree: its files stay on the machine it was made on, and only its record and commits come to ` +
+          `${hostLabel(deps.env)} — go on in it there, or from its commits in a worktree of its own here`,
+      );
     return EXIT_USAGE;
   }
 
   let environment: Environment = {};
+  let unread: string | null = null;
   const profilePath = resolveEnvironmentPath(deps.env, deps.home);
   if (profilePath) {
     try {
       environment = loadEnvironment(profilePath);
     } catch (e) {
-      log(`vdx ai: ${errorMessage(e)}`);
-      return EXIT_USAGE;
+      if (!(e instanceof ProfileUnread)) {
+        log(`vdx ai: ${errorMessage(e)}`);
+        return EXIT_USAGE;
+      }
+      unread = errorMessage(e);
     }
   }
 
@@ -4168,7 +4366,7 @@ function prepare(pathArg: string, deps: AiDeps, focused = false, intercom = fals
     log(`vdx ai: ${profilePath ?? 'profile'}: ${errorMessage(e)}`);
     return EXIT_USAGE;
   }
-  return { projectRoot, environment, profilePath, profileDir, plan, replan };
+  return { projectRoot, environment, profilePath, profileDir, plan, replan, unread };
 }
 
 /**
@@ -4483,13 +4681,15 @@ function cloneLine(environment: Environment, home: string): string | null {
  * and whether the session it runs in carries the profile's flags. Prints
  * nothing without a profile — on such a machine `vdx ai` decides nothing.
  * Run by the vdx plugin's hook, it also keeps the record of the agent's tmux pane
- * for a restore after tmux falls; `conversation` — the one the hook says starts.
+ * for a restore after tmux falls; `conversation` — the one the hook says starts, `model` — the model it names (only
+ * after a compact does Claude Code name one).
  */
 export function runAiCheck(
   pathArg: string,
   deps: AiDeps,
   selfPid: number = process.pid,
   conversation?: string,
+  model?: string,
 ): number {
   if (!resolveEnvironmentPath(deps.env, deps.home)) return EXIT_OK;
   // The hook runs in the agent's environment: a focused session's carries VDX_FOCUSED=1,
@@ -4598,6 +4798,28 @@ export function runAiCheck(
         `its work goes to a session of its own: hand the user \`vdx ai ${shellQuote(projectRoot)} --focused "<topic>"\` ` +
         `— it opens with the topic as its first prompt.`,
     );
+  if (prepared.unread) {
+    lines.push(
+      `✗ ${prepared.unread}: whether this session carries the profile's flags is not known. Until it reads, ` +
+        `\`vdx ai\` starts nothing without a yes.`,
+    );
+    deps.out(lines.join('\n') + '\n');
+    return EXIT_DRIFT;
+  }
+  if (hq) {
+    // A new model comes with an update, and the window set for the former one is silently not its (session-effort
+    // Sidetrack #2). Which models have one is the profile's to say. A start names no model yet: the first compact does.
+    const windows = modelsWithWindow(plan.args);
+    const id = conversation ?? (own ? liveConversationId(deps.env, deps.home, own.pid) : null);
+    const runs =
+      model ?? (windows.length && id ? lastModel({ env: deps.env, home: deps.home, projectRoot, id }) : null);
+    if (windows.length && runs && !windows.some((m) => modelKey(m) === modelKey(runs)))
+      lines.push(
+        `⚠ this HQ session runs on ${modelKey(runs)}, and the profile sets the auto-compact window for ` +
+          `${windows.join(', ')} only: this one is on "auto". The window and the idle threshold are to be looked at ` +
+          `again for this model — tell whoever keeps ${profilePath}, by letter, once per model.`,
+      );
+  }
   if (!own) {
     lines.push(`· no ${plan.command} among the ancestors of this process — no session to compare with the profile.`);
     deps.out(lines.join('\n') + '\n');
@@ -5083,6 +5305,14 @@ function restoreAgents(lost: LostRecord[], deps: AiDeps, dryRun: boolean): Resto
     if (typeof prepared === 'number') {
       result.failed++;
       done(r);
+      continue;
+    }
+    if (prepared.unread !== null) {
+      say(
+        `${dryRun ? '·' : '✗'} ${r.session}: ${prepared.unread} — ` +
+          (dryRun ? 'a restore waits for it' : 'not brought back; its record stays for the next restore'),
+      );
+      if (!dryRun) result.failed++;
       continue;
     }
     let { plan } = prepared;
@@ -6056,6 +6286,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   }
   const prepared = prepare(opts.path, deps, opts.focused === true, opts.intercom === true, opts.hq === true);
   if (typeof prepared === 'number') return prepared;
+  if (!opts.list && refusesUnread(prepared, opts, deps)) return EXIT_USAGE;
   const { projectRoot, environment, profileDir } = prepared;
   let { plan } = prepared;
   // An HQ session only where the project is its own HQ (hq-session-mode DL #10). A restart is about the
@@ -6107,7 +6338,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
 
   let multiplexer = plan.multiplexer;
   if (multiplexer === 'tmux' && !tmux.available()) {
-    log('vdx ai: tmux is not installed — starting the agent in this terminal');
+    if (!opts.list) log('vdx ai: tmux is not installed — starting the agent in this terminal');
     multiplexer = 'none';
   }
   if (opts.topic && multiplexer !== 'tmux') {
@@ -6118,7 +6349,10 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     return EXIT_USAGE;
   }
 
-  const procs = multiplexer === 'tmux' ? deps.processes() : [];
+  // The list tells what runs, and an agent may run in tmux though this start would use none (a profile that does not
+  // read, `session.multiplexer: none`): it looks there all the same, as `--report` does.
+  const looksInTmux = multiplexer === 'tmux' || (opts.list === true && tmux.available());
+  const procs = looksInTmux || opts.list ? deps.processes() : [];
   // Names a new session does not take: one a terminal elsewhere shows, and — but for the one intercom
   // or HQ session, whose start under way is waited for — one where an agent's start is under way.
   const takenNames = (single: boolean) =>
@@ -6126,7 +6360,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       ...viewedElsewhere(tmux, deps.env),
       ...(single ? [] : agentSessions(tmux, deps.processes(), plan.command)),
     ]);
-  const agentsHere = multiplexer === 'tmux' ? findAgentPanes(tmux.panes(), procs, projectRoot, plan.command) : [];
+  const agentsHere = looksInTmux ? findAgentPanes(tmux.panes(), procs, projectRoot, plan.command) : [];
   // What a fallen tmux server took down (vdx-ai-predictable P6): said before any start; a plain
   // start at a terminal offers to bring it back.
   const lost =
@@ -6307,7 +6541,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       plan,
       deps,
       running,
-      aside.filter((a) => hqAgent(a.proc.pid)),
+      aside,
       procs,
       wrapSkills,
       { focused: focusedOf, mail: mailOf, hq: hqAgent },
@@ -6316,6 +6550,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       offer,
       environment.session?.machine_icons ?? {},
       {
+        notRead: opts.list ? listNotRead(prepared, looksInTmux, deps) : [],
         footnotes: lost?.note ? [lost.note] : [],
         restoreDetail: [
           ...(lost && agentsBack > 0 ? [...lost.lines, lost.hint.trim()] : []),
@@ -6931,8 +7166,13 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
     setPaneTopic(tmux, current.pane.paneId, topic?.text ?? null);
     // A new conversation in the pane is this start's, either way: an agent's brief in the person's empty session (♻),
     // the person's start in a step's pane (Sidetrack #8 (б)). A conversation that goes on keeps who began it, and a
-    // session restarting itself — from its own shell, or a `!` line of the person's there — stays whose it was.
-    if (plan.resumeArgs.length === 0 && current !== self) setPaneStart(tmux, current.pane.paneId, start, opening);
+    // session restarting itself — from its own shell, or a `!` line of the person's there — stays whose it was. Its
+    // first prompt is a new one all the same: by the former's hash its reader took the person's first turn for the step's
+    // brief (Sidetrack #11).
+    if (plan.resumeArgs.length === 0) {
+      if (current !== self) setPaneStart(tmux, current.pane.paneId, start, opening);
+      else setPaneOpening(tmux, current.pane.paneId, paneBy(tmux, current.pane.paneId) && opening);
+    }
     markSessionStays(current.pane.session, opts, deps);
     markAttaching(current.pane.session, opts, deps, plan.seat);
     topicSaid();

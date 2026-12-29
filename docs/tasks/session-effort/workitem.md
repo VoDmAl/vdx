@@ -5,7 +5,7 @@ description: "Уровень effort задаёт профиль; по замер
 status: in-progress
 session-type: prd-prep
 created: 2026-12-27
-last-updated: 2026-12-28
+last-updated: 2026-12-29
 relates-to: ["[[vdx-ai-predictable/workitem|vdx-ai-predictable]]", "[[hq-session-mode/workitem|hq-session-mode]]"]
 ---
 
@@ -25,10 +25,9 @@ relates-to: ["[[vdx-ai-predictable/workitem|vdx-ai-predictable]]", "[[hq-session
 
 ## Текущая модель
 
-**С чего браться (2026-12-28):**
+**С чего браться (2026-12-29):**
 
-1. Sidetrack #2, событий не ждёт: строка `--check` для HQ без окна автокомпакта; правила и список тестов — в письме.
-2. Живая проверка `55fc771` (0.87.0 вышел 28.12): `vdx ai <проект> --no-input --check` на сессии, в чьём промпте есть слова
+1. Живая проверка `55fc771` (0.87.0 вышел 28.12): `vdx ai <проект> --no-input --check` на сессии, в чьём промпте есть слова
    «--effort xhigh». Её делает infra-hq на ближайших шагах — сначала `/vdm:intercom check`.
 
 Замер закончен, решения приняты: focused — `xhigh`, intercom — `high`, ключа `--effort` не будет (DL #5).
@@ -125,7 +124,12 @@ effort: семь пунктов отправлены t23b-program письмом
 1. `missingArgs` (`cli/src/ai.ts`) ищет флаги во всей командной строке, вместе с первым промптом: сессия без флага, в чьём
    промпте есть слова «--effort xhigh», — «matches the profile» (письмо `missing-args-reads-prompt`). И наоборот: значения не
    сверяются парой с флагом, `--effort xhigh --effort high` проходит против профиля с одним `xhigh`.
-2. Строка при старте HQ, если для её модели в профиле нет окна автокомпакта (письмо `hq-model-without-window-signal`).
+2. Строка при старте HQ, если для её модели в профиле нет окна автокомпакта (письмо `hq-model-without-window-signal`) —
+   сделано 2026-12-29: `modelsWithWindow` и ветка HQ в `runAiCheck`, `--check --model <id>`, плагин 0.16.8. Список моделей —
+   из профиля, имён в коде нет; адресат в строке — «кто ведёт профиль», с его путём. Модель после сжатия называет хук; в
+   остальных случаях vdx читает последний ответ в транскрипте сам, поэтому возобновлённую сессию предупреждает и со
+   старым плагином. Новый разговор молчит до первого сжатия: модели взять неоткуда. Живьём (`claude -p`, хук и vdx из дерева,
+   Claude Code на Haiku, папка-проба): start — тихо, resume и compact — строка; `--model` хук передал после compact.
 
 ## Next actions
 
@@ -135,7 +139,9 @@ effort: семь пунктов отправлены t23b-program письмом
       только вход в npm; на m3 и lft стоит
 - [ ] Sidetrack #1 вживую: `--check` на сессии, в чьём промпте есть слова «--effort xhigh», — when: шаг, который infra-hq поднимет
       на 0.87.0; check: `/vdm:intercom check`
-- [ ] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` (письмо во входящих vdx, не взято)
+- [x] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` — 2026-12-29, выйдет в 0.88.0
+- [ ] Sidetrack #2 вживую: строка `⚠` у настоящей HQ-сессии — when: 0.88.0 и плагин 0.16.8 на станции, HQ на модели без окна;
+      check: `grep -l 'this HQ session runs on' ~/.claude/projects/*/*.jsonl`
 - [x] DL #1: ключ `--effort` у `vdx ai --focused` — 2026-12-27: не делаем, DL #5
 - [x] Письмо `effort-silent-drop-on-new-model` — 2026-12-27: закрыто; ответ на `missing-args-reads-prompt` ушёл с `55fc771`
 - [x] `learn` и `retro` видят effort — 2026-12-27: vdm 2.137.0 (`9278ef46`, их ответ); заданный уровень они читают из строки

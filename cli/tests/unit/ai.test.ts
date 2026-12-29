@@ -23,8 +23,10 @@ import {
   hostLabel,
   isAgentProcess,
   listProcesses,
+  loadEnvironment,
   mergeSettings,
   missingArgs,
+  missingPart,
   onPath,
   parseEnvironment,
   parsePanes,
@@ -185,6 +187,23 @@ describe('resolveEnvironmentPath', () => {
     expect(resolveEnvironmentPath({}, home)).toBeNull();
     fs.writeFileSync(path.join(home, '.vdx-environment.yaml'), '{}\n');
     expect(resolveEnvironmentPath({}, home)).toBe(path.join(home, '.vdx-environment.yaml'));
+  });
+
+  // The night of 2026-12-25: the profile is a link to a link onto an external disk, and the disk went.
+  it('a link that leads nowhere is a profile that does not read, not a machine without one', () => {
+    const disk = path.join(home, 'disk');
+    fs.symlinkSync(path.join(disk, 'sets'), path.join(home, 'sets'));
+    fs.symlinkSync(path.join(home, 'sets', 'env.yaml'), path.join(home, '.vdx-environment.yaml'));
+    const profile = path.join(home, '.vdx-environment.yaml');
+    expect(resolveEnvironmentPath({}, home)).toBe(profile);
+    expect(missingPart(profile)).toBe(path.join(fs.realpathSync(home), 'disk'));
+    expect(() => loadEnvironment(profile)).toThrow(
+      `cannot read profile ${profile}: ENOENT — it leads to ${missingPart(profile)}, which is not there (a disk not mounted?)`,
+    );
+    fs.mkdirSync(path.join(disk, 'sets'), { recursive: true });
+    fs.writeFileSync(path.join(disk, 'sets', 'env.yaml'), '{}\n');
+    expect(missingPart(profile)).toBeNull();
+    expect(loadEnvironment(profile)).toEqual({});
   });
 });
 
@@ -866,8 +885,11 @@ describe('process and pane matching', () => {
           `ga-gap@lft\t%2\t300\t${path.join(root, 'sub')}`,
           `limeflow@lft\t%3\t400\t${other}`,
           `notes@lft\t%4\t500\t${root}`,
+          // tmux knows no directory of it (its disk went): read as a path, that is the one vdx stands in.
+          `gone@far\t%5\t200\t`,
         ].join('\n'),
       );
+      expect(findAgentPanes(panes, procs, process.cwd(), 'claude')).toEqual([]);
       const found = findAgentPanes(panes, procs, root, 'claude');
       expect(found.map((f) => [f.pane.session, f.proc.pid])).toEqual([
         ['t23b-program@lft', 200],
@@ -2444,7 +2466,8 @@ describe('vdx ai picks the conversation to continue (Claude Code)', () => {
       expect(r.sessions.map((l) => l.pid)).toEqual([4242]);
       expect(r.typed).toEqual([ID.a]);
       expect(r.transcripts.map((t) => t.id)).toEqual([ID.b, ID.a]);
-      expect(r.agents).toEqual([]); // none in tmux here
+      // Outside tmux, and still an agent of the project: the asking machine's list has a row for it.
+      expect(r.agents.map((a) => [a.pid, a.session, a.openAt])).toEqual([[4242, null, ['lft']]]);
     });
   });
 });
@@ -3759,6 +3782,44 @@ describe.skipIf(!tmuxAvailable)('runAi in tmux (isolated server)', () => {
     expect(opt(pane, '@vdx_opening')).toBe('');
   }, 60_000);
 
+  // hq-session-mode Sidetrack #11: the hash of the former prompt stayed, and its reader took the person's first turn off
+  // as the step's brief.
+  it('a session restarting itself into a new conversation: whose it is stays, the first prompt is the new one', () => {
+    writeProfile(['--base'], true);
+    killServer(tmux);
+    const agents = () => findAgentPanes(tmux.panes(), listProcesses(), root, 'fake-agent');
+    const opt = (paneId: string, o: string) =>
+      tmux.tryRun(['display-message', '-p', '-t', paneId, `#{${o}}`])?.trim() ?? '';
+    const focused = { ...opts, path: root, focused: true };
+    const from = { CLAUDECODE: '1', VDX_BY: 'agent', VDX_BY_SESSION: 'plan-hq@far-hq %12 far' };
+    expect(
+      runAi(
+        { ...focused, topic: 'step', prompt: 'the brief', detach: true },
+        { ...deps(), env: { ...deps().env, ...from } },
+      ),
+    ).toBe(EXIT_OK);
+    const pane = agents()[0]!.pane.paneId;
+    const marks = () => ['@vdx_by', '@vdx_by_session', '@vdx_opening'].map((o) => opt(pane, o));
+    expect(marks()).toEqual(['agent', 'plan-hq@far-hq %12 far', openingHash(['the brief'])]);
+    // Handed off from the session itself (`handOffRestart`): the pane is named, the shell is still the agent's.
+    const itself = (): AiDeps => ({
+      ...deps(),
+      env: { ...deps().env, CLAUDECODE: '1', VDX_AI_RESTART_PANE: pane },
+    });
+    const anew = { ...focused, restart: true, fresh: true };
+    expect(runAi({ ...anew, topic: 'step', prompt: 'the second brief' }, itself())).toBe(EXIT_OK);
+    expect(marks()).toEqual(['agent', 'plan-hq@far-hq %12 far', openingHash(['the second brief'])]);
+    // No prompt goes: no hash of one that went before.
+    expect(runAi(anew, itself())).toBe(EXIT_OK);
+    expect(marks()).toEqual(['agent', 'plan-hq@far-hq %12 far', '']);
+
+    // The person's session restarting itself is nobody's step: no hash, whatever the prompt.
+    expect(runAi({ ...anew, topic: 'mine' }, deps())).toBe(EXIT_OK);
+    expect(marks()).toEqual(['', '', '']);
+    expect(runAi({ ...anew, topic: 'mine too' }, itself())).toBe(EXIT_OK);
+    expect(marks()).toEqual(['', '', '']);
+  }, 60_000);
+
   // intercom-session-mode Sidetrack #12; t23b-program `hq-step-closes-itself`, п. 2: a step the person writes in is
   // theirs. A wake from another session and the start's own first prompt are not their word.
   it('the person writes in a step an HQ started: --close leaves it open; a wake and the first prompt do not', () => {
@@ -4471,6 +4532,122 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
     expect(answers).toHaveLength(1);
     expect(text()).toContain('the only agent of proj runs here (proj@testhost), and no terminal at your seat shows it');
     expect(text()).toContain('✓ proj@testhost: already running with the profile');
+  });
+
+  /** The live session file's facts, as `liveSessionsHere` reads them, with the tmux pane Claude Code notes there. */
+  const live = (a: ReturnType<typeof agentIn>, id: string): LiveSession => ({
+    pid: a.proc.pid,
+    conversation: id,
+    tmux: `${a.pane.session}:@1.${a.pane.paneId}`,
+    status: 'idle',
+    cwd: root,
+  });
+  const listed = (d: AiDeps) => {
+    logs = [];
+    expect(runAi({ ...opts, path: root, list: true, json: true }, d)).toBe(EXIT_OK);
+    return JSON.parse(text()) as {
+      agents: { session: string | null; mode: string | null; conversation: string }[];
+      notRead: string[];
+      silent: string[];
+    };
+  };
+
+  // 2026-12-25: `--list` of an HQ's project wrote «nothing runs now» and `"agents":[]` beside the HQ session itself.
+  describe('a list that could not read something says so, and shows what it can (DL #38)', () => {
+    const unplugged = (d: AiDeps): AiDeps => {
+      const gone = path.join(base, 'gone');
+      fs.mkdirSync(gone, { recursive: true });
+      const link = path.join(gone, '.vdx-environment.yaml');
+      fs.rmSync(link, { force: true });
+      fs.symlinkSync(path.join(base, 'disk', 'env.yaml'), link);
+      return { ...d, home: gone, env: { ...d.env, VDX_ENVIRONMENT: '' }, onPath: (bin) => bin === 'claude' };
+    };
+
+    it('the profile on a disk that went: the agents in tmux are listed all the same, and the note names the disk', () => {
+      const a = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+      fs.writeFileSync(path.join(base, `hq-${a.proc.pid}`), '');
+      expect(runAi({ ...opts, path: root, list: true }, unplugged(deps()))).toBe(EXIT_OK);
+      expect(text()).toContain('HQ SESSION');
+      expect(text()).not.toContain('nothing runs now');
+      expect(text()).toMatch(/note: cannot read profile .*ENOENT — it leads to .*\/disk, which is not there/);
+      const json = listed(unplugged(deps()));
+      expect(json.agents.map((x) => [x.session, x.mode])).toEqual([['proj@testhost', 'hq']]);
+      expect(json.notRead).toHaveLength(1);
+      expect(listed(deps()).notRead).toEqual([]);
+    });
+
+    it('nobody runs and the profile does not read: not «nothing runs now»', () => {
+      expect(runAi({ ...opts, path: root, list: true }, unplugged(deps()))).toBe(EXIT_OK);
+      expect(text()).toContain('nothing seen running, but not everything could be read — see the notes');
+      expect(text()).not.toContain('nothing runs now');
+    });
+
+    it('a start on such a profile: nothing without a terminal; at one a question, Enter starts nothing', () => {
+      const asked: string[] = [];
+      const at = (answer: string | null, interactive = true) => ({
+        ...unplugged(deps()),
+        interactive,
+        ask: (q: string) => {
+          asked.push(q);
+          return answer;
+        },
+      });
+      expect(runAi({ ...opts, path: root }, at(null, false))).toBe(EXIT_USAGE);
+      expect(asked).toEqual([]);
+      expect(text()).toContain('nothing started');
+      expect(runAi({ ...opts, path: root }, at(''))).toBe(EXIT_USAGE);
+      expect(asked).toEqual(['Start without it — a plain claude, no flags, no tmux? [y/N]: ']);
+      expect(tmux.panes()).toEqual([]);
+    });
+
+    it('tmux does not answer: a live session its own file puts in tmux is a row, with a note', () => {
+      const a = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+      const deaf = Object.create(tmux) as typeof tmux;
+      deaf.panes = () => [];
+      deaf.unread = () => 'error connecting to /tmp/tmux-0/default (Operation not permitted)';
+      const json = listed({ ...deps(), tmux: deaf, liveHere: () => [live(a, ID.a)] });
+      expect(json.agents.map((x) => [x.session, x.conversation])).toEqual([['proj@testhost', ID.a]]);
+      expect(json.notRead).toEqual([
+        "tmux does not answer (error connecting to /tmp/tmux-0/default (Operation not permitted)): what runs in it is known by Claude Code's session files alone",
+      ]);
+      // The other machine's list is told the same.
+      logs = [];
+      expect(runAiReport(root, { ...deps(), tmux: deaf, liveHere: () => [live(a, ID.a)] })).toBe(EXIT_OK);
+      const report = JSON.parse(text()) as RemoteReport;
+      expect(report.agents.map((x) => x.session)).toEqual(['proj@testhost']);
+      expect(report.notRead).toHaveLength(1);
+    });
+
+    it('one row per agent: not a second for the pane seen, for a run inside it, nor for a pid that is another process now', () => {
+      const a = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+      const inner = { ...live(a, ID.b), pid: 999_991 };
+      const reused = { ...live(a, ID.c), pid: 999_990, tmux: 'proj@testhost-9:@9.%99' };
+      const d = {
+        ...deps(),
+        liveHere: () => [live(a, ID.a), inner, reused],
+        processes: () => [
+          ...listProcesses(),
+          { pid: 999_991, ppid: a.proc.pid, args: `${claude()} -p ok` },
+          { pid: 999_990, ppid: 1, args: '/usr/sbin/somethingd' },
+        ],
+      };
+      expect(listed(d).agents.map((x) => x.conversation)).toEqual([ID.a]);
+      // tmux deaf, the run inside is still not a row of its own.
+      const deaf = Object.create(tmux) as typeof tmux;
+      deaf.panes = () => [];
+      deaf.unread = () => 'server exited unexpectedly';
+      expect(listed({ ...d, tmux: deaf }).agents.map((x) => x.conversation)).toEqual([ID.a]);
+    });
+
+    it("the intercom session here is a row, as another machine's is: it works on the project", () => {
+      const a = agentIn('proj@testhost-intercom', ID.a, [startedOn('testhost'), userLine('/mail')]);
+      fs.writeFileSync(path.join(base, `mail-${a.proc.pid}`), '');
+      expect(runAi({ ...opts, path: root, list: true }, deps())).toBe(EXIT_OK);
+      expect(text()).toContain('INTERCOM SESSION');
+      expect(text()).toContain('not yours to attach');
+      expect(text()).not.toContain('nothing runs now');
+      expect(listed(deps()).agents.map((x) => x.mode)).toEqual(['intercom']);
+    });
   });
 
   it('two agents: one list, and the one picked is attached to', () => {
@@ -5226,6 +5403,25 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
     ]);
     // The old server's record is gone; the start that went on recorded the agent under the new one.
     expect(records()).toEqual([`${now[0]!.pane.paneId.slice(1)}.json`]);
+  }, 30_000);
+
+  it('a profile that does not read: nothing is brought back without its flags, and the record waits (DL #38)', () => {
+    agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+    expect(runAi({ ...opts, path: root }, deps())).toBe(EXIT_OK);
+    expect(records()).toHaveLength(1);
+    killServer(tmux);
+    logs = [];
+    const link = path.join(base, 'gone-env.yaml');
+    fs.symlinkSync(path.join(base, 'disk', 'env.yaml'), link);
+    const unplugged = { ...deps(), onPath: (bin: string) => bin === 'claude' };
+    unplugged.env = { ...unplugged.env, VDX_ENVIRONMENT: link };
+    expect(runAiRestore(false, unplugged)).not.toBe(EXIT_OK);
+    expect(text()).toContain(`✗ proj@testhost: cannot read profile ${link}`);
+    expect(text()).toContain('not brought back; its record stays for the next restore');
+    expect(tmux.panes()).toEqual([]);
+    expect(records()).toHaveLength(1);
+    expect(runAiRestore(false, deps())).toBe(EXIT_OK);
+    expect(tmux.panes().map((p) => p.session)).toEqual(['proj@testhost']);
   }, 30_000);
 
   it('an agent the hook never recorded: the next vdx ai records it, and a restore brings it back (DL #12)', () => {
@@ -6692,6 +6888,10 @@ describe('vdx ai --check: the session the agent itself runs in', () => {
     expect(logs).toEqual([]);
     expect(runAiCheck('~/AI Projects/none', deps(chain('--x')), 40)).toBe(EXIT_USAGE);
     expect(logs.join('')).toContain(`${path.join(home, 'AI Projects', 'none')} is not a directory`);
+    // An agent's worktree of another machine: `git worktree list` names it here too (DL #39).
+    logs = [];
+    expect(runAiCheck(path.join(root, '.claude', 'worktrees', 'fix'), deps(chain('--x')), 40)).toBe(EXIT_USAGE);
+    expect(logs.join('\n')).toContain('its files stay on the machine it was made on');
   });
 
   it('opens with the machine — the line vdx later reads back from the transcript', () => {
@@ -6725,6 +6925,63 @@ describe('vdx ai --check: the session the agent itself runs in', () => {
     expect(out.join('')).toContain(
       "✓ this session carries the profile's flags (profile conditions met here: hq-idle, echelon-channel)",
     );
+  });
+
+  it('an HQ session on a model the profile sets no auto-compact window for says so (session-effort Sidetrack #2)', () => {
+    const profile = (settings: string) =>
+      fs.writeFileSync(
+        path.join(home, 'env.yaml'),
+        `agent:\n  command: claude\n  when:\n    - id: hq-idle\n      if: true\n      args: [--settings, '${settings}']\n`,
+      );
+    const WINDOW =
+      '{"modelSettings":{"claude-one-5":{"autoCompactWindow":600000},"claude-two-5":{"effortLevel":"high"}}}';
+    profile(WINDOW);
+    const said = (model: string | undefined, env: NodeJS.ProcessEnv = { VDX_HQ: '1' }, conversation?: string) => {
+      out = [];
+      runAiCheck(root, deps(chain(`--settings ${WINDOW}`), env), 40, conversation, model);
+      return (
+        out
+          .join('')
+          .split('\n')
+          .find((l) => l.startsWith('⚠')) ?? null
+      );
+    };
+    const line = said('claude-two-5');
+    expect(line).toContain('runs on claude-two-5, and the profile sets the auto-compact window for claude-one-5 only');
+    expect(line).toContain(path.join(home, 'env.yaml'));
+    // Claude Code takes these for one key.
+    for (const same of ['claude-one-5', 'claude-one-5[1m]', 'claude-one-5-20261124', 'claude-one-5-20261124[1m]'])
+      expect(said(same), same).toBeNull();
+    for (const env of [{}, { VDX_FOCUSED: '1' }, { VDX_INTERCOM: '1' }]) expect(said('claude-two-5', env)).toBeNull();
+    // A start names no model: the last answer's in the conversation, not Claude Code's own line after it.
+    expect(said(undefined, { VDX_HQ: '1' }, ID.a)).toBeNull();
+    const answer = (model: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { role: 'assistant', model, content: [{ type: 'text', text: 'x' }] },
+      });
+    writeConversation(
+      path.join(home, '.claude'),
+      root,
+      ID.a,
+      [userLine('hi'), answer('claude-one-5'), answer('claude-three-5'), answer('<synthetic>')],
+      1,
+    );
+    expect(said(undefined, { VDX_HQ: '1' }, ID.a)).toContain('runs on claude-three-5,');
+    // No window for any model: nothing to compare with.
+    profile('{"modelSettings":{"claude-one-5":{"effortLevel":"high"}}}');
+    expect(said('claude-two-5')).toBeNull();
+  });
+
+  it('a profile that does not read: not «carries the flags», but why it is not known (DL #38)', () => {
+    fs.rmSync(path.join(home, 'env.yaml'));
+    fs.symlinkSync(path.join(home, 'disk', 'env.yaml'), path.join(home, 'env.yaml'));
+    expect(runAiCheck(root, { ...deps(chain('--x')), onPath: (bin) => bin === 'claude' }, 40)).toBe(EXIT_DRIFT);
+    const text = out.join('');
+    expect(text).not.toContain('✓');
+    expect(text).toContain(`✗ cannot read profile ${path.join(home, 'env.yaml')}`);
+    expect(text).toContain("whether this session carries the profile's flags is not known");
+    expect(text.startsWith('vdx ai: this machine is `')).toBe(true);
   });
 
   it('a focused session: says so, and the rule that wakes it is not missing', () => {

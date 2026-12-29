@@ -14,6 +14,7 @@ import {
   SECOND_CLONE_REFS,
   unknownGitEntries,
 } from './own.ts';
+import { agentTrees } from './worktree-guard.ts';
 import { carryOut, loadProfile, type Planned, profileMachines, projectRootOf, worktreeMain } from './move.ts';
 import { carried, settleDepsOf } from './move-run.ts';
 import type { ShelfSteps } from './move-state.ts';
@@ -424,7 +425,7 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
     const main = worktreeMain(root);
     if (main) {
       refusals.push(
-        `${tilde(root, home)}: a worktree of ${tilde(main, home)} — the shelf keeps clones, not worktrees; once its work is committed: git -C ${shellQuote(tilde(main, home))} worktree remove ${shellQuote(tilde(root, home))}`,
+        `${tilde(root, home)}: a worktree of ${tilde(main, home)} — the shelf keeps clones, not worktrees; once its work is committed: git -C ${shellQuote(main)} worktree remove ${shellQuote(root)}`,
       );
       continue;
     }
@@ -576,8 +577,17 @@ function secondCheckout(root: string, clone: string, deps: MoveDeps): Planned | 
   if (!dotGit?.isDirectory())
     return `${where}: its .git is not a folder (a worktree?), and a clone of it holds its place ${tilde(clone, home)} — nothing moved`;
   try {
-    if (fs.readdirSync(path.join(root, '.git', 'worktrees')).length)
-      return `${where}: it has worktrees, and it would go — git worktree remove them first; nothing moved`;
+    if (fs.readdirSync(path.join(root, '.git', 'worktrees')).length) {
+      // Their files are not synced: removed from here, the record of one that lives on another machine goes there too.
+      const away = agentTrees(path.join(root, '.git')).filter((t) => !t.here);
+      return (
+        `${where}: it has worktrees, and it would go — git worktree remove them first` +
+        (away.length
+          ? `, ${away.map((t) => t.name).join(', ')} on the machine that has ${away.length > 1 ? 'their' : 'its'} files: they are not here`
+          : '') +
+        '; nothing moved'
+      );
+    }
   } catch {
     // no worktrees
   }

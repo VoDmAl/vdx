@@ -688,6 +688,19 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
     expect(shelve([projDir(here)], true)).toBe(EXIT_MOVED);
   });
 
+  it('shelve of a second checkout with worktrees: refused, and one whose files are elsewhere is named', () => {
+    secondClone();
+    const root = projDir(here);
+    for (const n of ['one', 'two'])
+      git(root, 'worktree', 'add', '-q', '-b', n, path.join(root, '.claude', 'worktrees', n));
+    // As Syncthing leaves it on the machine the tree was not made on: the record, not the files (DL #39).
+    fs.rmSync(path.join(root, '.claude', 'worktrees', 'two'), { recursive: true });
+    expect(shelve([root], true)).not.toBe(EXIT_MOVED);
+    expect(logs.join('\n')).toContain(
+      'git worktree remove them first, two on the machine that has its files: they are not here; nothing moved',
+    );
+  });
+
   it('shelve of a second checkout that does not happen: its work back in it, nothing left in the clone or beside it', () => {
     secondClone();
     const root = projDir(here);
@@ -883,6 +896,8 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
       expect(logs.join('\n')).toContain(
         'proj-wt1: a worktree of ~/Working/desk/GA/proj — the shelf keeps clones, not worktrees',
       );
+      // A line to paste: git does not read a quoted `~`.
+      expect(logs.join('\n')).toContain(`git -C ${onDesk(here, 'proj')} worktree remove ${onDesk(here, 'proj-wt1')}`);
       expect(fs.existsSync(onDesk(here, 'proj-wt1'))).toBe(true);
     });
 

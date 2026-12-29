@@ -122,12 +122,23 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
   as the last thing of the turn — it stops the session. Do not send them to
   System Settings. No line from the hook — the file is there, look for another cause.
 
+- **Worktrees of `.claude/worktrees`** (`claude --worktree`, a subagent's
+  `isolation: worktree`): their files stay on the machine they were made on;
+  `.git` goes to every machine, with their records and commits. So `git worktree
+  list` shows a tree that is not here, and `prunable` may mean «on the other
+  machine». Work in one goes on on its machine; on another, from its commits in
+  a new worktree with another name — commit before switching. Do not run `git
+  worktree prune`: from vdx 0.88 (plugin 0.16.8+) the hook refuses the `prune`
+  and `remove` that would delete the record of a tree living elsewhere, and says
+  where it is. A second copy of a tree here goes by deleting its folder, after
+  a look at what is not committed in it.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `vdx ai [path]` | start the agent, or attach to the running one; when the choice is not plain (vdx 0.44+) — one list of the agents on every machine and the conversations nobody runs, with their state; Enter never takes one a terminal at the user's seat shows |
-| `vdx ai --list [path]` | that list, printed: what runs on every machine and what can be continued; asks nothing, starts nothing (vdx 0.44+) — the answer to «what runs of this project?». A `✅ finished` row is not a place for new work: never hand the user a `--conversation` line of a finished conversation — new work on its topic is a new session, `vdx ai [path] --focused "<its topic>"`, and vdx 0.86+ prints that line under the row itself (the conversation's own line: `resume_command` of `--list --json`) |
+| `vdx ai --list [path]` | that list, printed: what runs on every machine and what can be continued; asks nothing, starts nothing (vdx 0.44+) — the answer to «what runs of this project?». A `✅ finished` row is not a place for new work: never hand the user a `--conversation` line of a finished conversation — new work on its topic is a new session, `vdx ai [path] --focused "<its topic>"`, and vdx 0.86+ prints that line under the row itself (the conversation's own line: `resume_command` of `--list --json`); beside 🎯, a focused session's topic, the words a letter to it goes by (vdx 0.87+). A `note` names what the list could not read: then an empty list does not mean nobody runs — say so, do not start a second session on it (vdx 0.88+; `notRead` and `silent` in `--json`) |
 | `vdx ai --find "<phrase>" [path]` | the conversations whose replies (the user's and the agent's, as the screen showed them) have the phrase, with the text around it and, without a terminal, the command that continues each on its machine (vdx 0.45+) — the answer to «which conversation was about X?»; the user can type `/<phrase>` at the list too |
 | `vdx ai --tab` | for the shell of a cmux tab after cmux restarted (the station's zsh runs it): back into the session the tab showed, here or on another machine (vdx 0.53+); not a command to hand the user |
 | `vdx ai --restore [--forget] [--dry-run]` | after a fall of tmux, cmux or the machine (a crash, a kill-server, a reboot): every agent the tmux server took down on this machine, of every project, back in its tmux session, conversation, mode and topic; nothing attaches (vdx 0.46+). From vdx 0.59 also the profile's other machines over ssh, then the cmux tabs here that lost their sessions — only when run in a cmux tab outside tmux (cmux takes it only from its own tabs); from your session (tmux) it names the tabs and where to run it, so hand the user `vdx ai --restore` for a cmux tab. An intercom session comes back only when the user started or attached to it, and stays (vdx 0.52+). It starts agents nobody sits at, as `--intercom --detach` does: run `--dry-run` first and name what it will start; a plain `vdx ai` in a terminal offers the same as `r`. `--restore --forget` (vdx 0.55+) starts none and drops their records, naming each with whether work was in it — for agents the user does not want back; a conversation with work stays, to continue by its id |
