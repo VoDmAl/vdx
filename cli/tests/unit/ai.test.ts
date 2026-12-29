@@ -5204,11 +5204,11 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
   });
 
   /** The vdx plugin's SessionStart hook in the agent's pane: `vdx ai --check` below the agent. */
-  const hook = (pane: ReturnType<typeof agentIn>, id: string, env: NodeJS.ProcessEnv = {}) => {
+  const hook = (pane: ReturnType<typeof agentIn>, id: string, env: NodeJS.ProcessEnv = {}, asked = root) => {
     const self = 999_999;
     const d = deps();
     runAiCheck(
-      root,
+      asked,
       {
         ...d,
         env: { ...d.env, ...env },
@@ -5230,6 +5230,34 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
     tmux.tryRun(['show-options', '-qv', '-t', `=${session}:`, STATE_OPTION])?.trim() ?? '';
   /** The hook's environment in the agent's pane: tmux names the pane. */
   const inPane = (pane: ReturnType<typeof agentIn>) => ({ TMUX: `${base}/tmux,1,0`, TMUX_PANE: pane.pane.paneId });
+
+  it('--check asked by hand about another folder leaves the record of the pane with its own project (Sidetrack #36)', () => {
+    const pane = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work')]);
+    fs.mkdirSync(path.join(cc(), 'sessions'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cc(), 'sessions', `${pane.proc.pid}.json`),
+      JSON.stringify({ sessionId: ID.a, cwd: root }),
+    );
+    const project = () => {
+      const dir = path.join(socketDir({}, base, socket), fs.readdirSync(socketDir({}, base, socket))[0]!);
+      return (JSON.parse(fs.readFileSync(path.join(dir, records()[0]!), 'utf8')) as { project: string }).project;
+    };
+    hook(pane, ID.a, inPane(pane));
+    expect(project()).toBe(root);
+    const other = path.join(base, 'other-folder');
+    fs.mkdirSync(other);
+    hook(pane, ID.a, inPane(pane), other);
+    expect(project()).toBe(root);
+    // A folder of the project is the project's.
+    fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cc(), 'sessions', `${pane.proc.pid}.json`),
+      JSON.stringify({ sessionId: ID.b, cwd: path.join(root, 'sub') }),
+    );
+    hook(pane, ID.b, inPane(pane));
+    expect(records()).toHaveLength(1);
+    expect(project()).toBe(root);
+  });
 
   // A live probe on lft, 2026-12-24: a `claude` started from an agent's shell wrote its own conversation, mode and
   // folder over the record of the pane (restore-after-any-crash Sidetrack #7).

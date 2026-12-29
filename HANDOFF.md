@@ -57,7 +57,7 @@
 
 | Кристалл | Статус | Что открыто |
 |---|---|---|
-| [move-finishes-or-rolls-back](docs/tasks/move-finishes-or-rolls-back/workitem.md) | ready 2026-12-20, **первым** | `vdx move`/`take`/`shelve` после сбоя `mv`, сигнала или Ctrl-C оставляет машины в разном состоянии, а доверие Claude Code переносит только на своей; три письма infra-hq, их остаток переносов ждёт выпуска |
+| [move-finishes-or-rolls-back](docs/tasks/move-finishes-or-rolls-back/workitem.md) | dormant с 2026-12-21 | сделано, открыты три побега; было: `vdx move`/`take`/`shelve` после сбоя `mv`, сигнала или Ctrl-C оставляет машины в разном состоянии, а доверие Claude Code переносит только на своей; три письма infra-hq, их остаток переносов ждёт выпуска |
 | [clone-onto-shelf](docs/tasks/clone-onto-shelf/workitem.md) | in-progress с 2026-12-24 | `vdx clone` — новый клон сразу на полку или стол, строка на старте, хук на `git clone` мимо них — в 0.87.0, письма закрыты; открыто: слово владельца о `vdx rename` (рекомендация — не нужен) |
 | [cmux-sidebar-all-tmux-sessions](docs/tasks/cmux-sidebar-all-tmux-sessions/workitem.md) | in-progress с 2026-11-26 | наблюдатель `vdx ai --watch`: зеркало сессий tmux во вкладках cmux; занятый pid (#6), `--restore` по `watch.json` (#4), описания и группы вкладок (#5), дом вместо каталога проекта — в `main`, выйдут в 0.86.0 (DL #8); открыто: проверка на настоящем cmux после выпуска, письма nas-info с версией, группа вкладок `vdx ai` (#8) |
 | [agent-binary-replaced](docs/tasks/agent-binary-replaced/workitem.md) | done 2026-12-28 | хук: агент на файле, который стёрло обновление claude-code, называет причину и предлагает `vdx ai --restart` — плагин 0.16.5 (DL #3, #4); на настоящем обновлении проверено 28.12 на lft |
@@ -113,7 +113,8 @@
 В `main` после 0.87.0 — 0.88.0 (minor; выпускает владелец, строку даёт штаб): `--list` говорит, чего не прочёл, и видит
 сессию intercom этой машины, старт без профиля на отключённом диске — вопрос или отказ (`vdx-ai-predictable` DL #38); хук на
 `git worktree prune`/`remove` (DL #39); строка `⚠` для HQ на модели без окна автокомпакта (`session-effort` Sidetrack #2);
-`@vdx_opening` нового разговора в своей панели (`hq-session-mode` Sidetrack #11). Плагин 0.16.8 — с ним же, молчит при vdx до
+`@vdx_opening` нового разговора в своей панели (`hq-session-mode` Sidetrack #11); `--check` чужой папки не портит запись
+панели (`vdx-ai-predictable` Sidetrack #36). Плагин 0.16.8 — с ним же, молчит при vdx до
 0.88. После выпуска: ответ на письмо `vdx-by-remote-start-and-opening-hash-outcome-outcome` с версией и живые проверки —
 Next actions этих кристаллов.
 

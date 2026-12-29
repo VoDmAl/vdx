@@ -824,7 +824,14 @@ export function liveSessionFile(
   env: NodeJS.ProcessEnv,
   home: string,
   pid: number,
-): { conversation: string; status: string | null; activeAt: number | null; startedAt: number | null } | null {
+): {
+  conversation: string;
+  status: string | null;
+  activeAt: number | null;
+  startedAt: number | null;
+  /** The folder it was started in; a `cd` in it does not change it. */
+  cwd: string | null;
+} | null {
   try {
     const data: unknown = JSON.parse(
       fs.readFileSync(path.join(claudeConfigDir(env, home), 'sessions', `${pid}.json`), 'utf8'),
@@ -837,6 +844,7 @@ export function liveSessionFile(
       status: str(at(data, 'status')) ?? null,
       activeAt: num(at(data, 'statusUpdatedAt')) ?? num(at(data, 'updatedAt')),
       startedAt: num(at(data, 'startedAt')),
+      cwd: str(at(data, 'cwd')) ?? null,
     };
   } catch {
     return null;

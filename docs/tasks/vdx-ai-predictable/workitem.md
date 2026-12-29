@@ -1868,10 +1868,11 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 
 **Возникло в:** живая проверка Sidetrack #2 кристалла `session-effort`, 2026-12-29
 **Описание:** `--check` для чужой папки, набранный агентом руками, записал в `~/.local/state/vdx/tmux/…/<панель>.json` эту
-папку проектом сессии: `vdx ai --restore` после падения поднял бы агента не там. Лечится `--check` на своей папке. **Что
-сделать:** писать запись, только когда папка — проект самой сессии (`cwd` её файла), тест.
+папку проектом сессии: `vdx ai --restore` после падения поднял бы агента не там. До 0.88 лечится `--check` на своей папке.
+Правка: запись и `@vdx_state` пишутся, только когда папка — проект самой сессии (`cwd` в её файле Claude Code: папка
+старта, `cd` её не меняет) или одна из них внутри другой (дерево `.claude/worktrees`).
 
-**Status:** open, событий не ждёт
+**Status:** в `main` 2026-12-29, выйдет в 0.88.0
 
 ## Next actions
 
@@ -1880,7 +1881,7 @@ the systemic fix today; until it is in vdx, any HQ can hand him a finished sessi
 - [ ] Sidetrack #34 вживую — when: 0.88.0 на станции; check: на любой — `C="$HOME/.claude"; mkdir -p "$TMPDIR/p" && ln -sfn
       /nonexistent-disk "$TMPDIR/p/.vdx-environment.yaml" && HOME="$TMPDIR/p" CLAUDE_CONFIG_DIR="$C" vdx ai '<проект с идущей
       HQ>' --list` — строка сессии и `note: cannot read profile`
-- [ ] Sidetrack #36: `--check` чужой папки не трогает запись панели; тест
+- [x] Sidetrack #36: `--check` чужой папки не трогает запись панели — 2026-12-29, тест красный без правки
 - [x] Sidetrack #35: отказ хука, строка у `vdx ai <дерево другой машины>`, текст `shelve`, скилл — 2026-12-29 (DL #39)
 - [ ] Sidetrack #35 вживую — when: 0.88.0 и плагин 0.16.8 на станции; check: в проекте, где `git worktree list` показывает
       `prunable`, — сборкой из дерева 2026-12-29 проверено на обеих станциях, отказ за 1 с; повторить на выпуске: `printf '{"cwd":"%s","tool_input":{"command":"git worktree prune"}}' "$PWD" | vdx clone --hook` —

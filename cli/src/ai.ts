@@ -4723,7 +4723,12 @@ export function runAiCheck(
     deps.out(lines.join('\n') + '\n');
     return EXIT_OK;
   }
-  if (own && isClaude(plan.command)) {
+  // Asked by hand about another folder: the pane, its record and its state are of the session's own project. Written
+  // here, `--restore` would bring the agent back in the folder asked about (vdx-ai-predictable Sidetrack #36).
+  const startedIn = own ? liveSessionFile(deps.env, deps.home, own.pid)?.cwd : null;
+  const [asked, its] = [projectRoot, startedIn ?? projectRoot].map((p) => realpathOr(p) + path.sep) as [string, string];
+  const ofItsOwn = asked.startsWith(its) || its.startsWith(asked);
+  if (own && ofItsOwn && isClaude(plan.command)) {
     keepRecord(
       deps,
       procs,
