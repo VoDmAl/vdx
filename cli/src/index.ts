@@ -287,7 +287,9 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 harness marks yours; the opening prompt of a start an agent made is
                 not) — and lastTurnBy: person, session, or working for an agent mid-turn;
                 silent (machines that did not answer) and notRead (what else was not
-                read, in words, 0.88): with either not empty, no agent is not none
+                read, in words, 0.88; a transcript too, 0.89): with either not empty, no
+                agent is not none. What a transcript says is kept in ~/.cache/vdx/transcripts/,
+                and the next list reads only what was written since (0.89)
   --find <phrase>
                 Claude Code: the list of the project's conversations whose replies
                 — yours and the agent's — have the phrase, with the text around it:

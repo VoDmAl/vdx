@@ -24,6 +24,7 @@ import {
   writeHistory,
 } from './transcripts.ts';
 import { tmpDir } from './tmp.ts';
+import { transcriptCache } from '../../src/transcript-cache.ts';
 import {
   claudeConfigDir,
   claudeTrusts,
@@ -388,6 +389,119 @@ describe('listConversations and the newest of each machine', () => {
 
   it('finds nothing for a project Claude Code never ran in', () => {
     expect(listConversations({ env: {}, home, projectRoot: root })).toEqual([]);
+  });
+});
+
+// `vdx ai --list` read every transcript whole each time: 1.4 GB, 11 s (vdx-ai-predictable DL #41).
+describe('a transcript is read from where the last reading stopped', () => {
+  let home: string;
+  let root: string;
+  let file: string;
+  const other = '99999999-9999-4999-8999-999999999999';
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => replyLine(`reply ${i} ${'x'.repeat(200)}`));
+  const list = (wrapSkills: string[] = [], limit?: number) =>
+    listConversations({ env: {}, home, projectRoot: root, wrapSkills, ...(limit ? { limit } : {}) });
+  const one = (wrapSkills: string[] = []) => list(wrapSkills)[0]!;
+  const cache = () => path.join(transcriptCache(home), projectDirName(root));
+  /** Bytes changed in place, the length kept: what no reading but a whole one can see. */
+  const alter = (from: string, to: string, when?: Date) => {
+    expect(Buffer.byteLength(from)).toBe(Buffer.byteLength(to));
+    const { mtime } = fs.statSync(file);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+    fs.utimesSync(file, when ?? mtime, when ?? mtime);
+  };
+  beforeEach(() => {
+    home = tmpDir('vdx-read-on-');
+    root = path.join(home, 'proj');
+    file = writeConversation(
+      path.join(home, '.claude'),
+      root,
+      ID.a,
+      [startedOn('mac'), userLine('first'), ...filler(60), titleLine('Title one'), ...filler(60)],
+      5,
+    );
+  });
+  afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  it('unchanged — not read again; its length or time changed — it is', () => {
+    expect(one().title).toBe('Title one');
+    alter('Title one', 'Title two');
+    expect(one().title).toBe('Title one');
+    alter('Title two', 'Title six', new Date());
+    expect(one().title).toBe('Title six');
+  });
+
+  it('grown — only what was written since is read, a line cut in two among it', () => {
+    expect(one()).toMatchObject({ typed: 1, lastBy: 'session' });
+    alter('Title one', 'Title two');
+    const next = userLine('привет, second');
+    const half = Buffer.from(next).subarray(0, Buffer.byteLength(next.slice(0, next.indexOf('ивет'))) + 1);
+    fs.appendFileSync(file, half);
+    expect(one()).toMatchObject({ typed: 1, title: 'Title one' });
+    fs.appendFileSync(file, Buffer.concat([Buffer.from(next).subarray(half.length), Buffer.from('\n')]));
+    expect(one()).toMatchObject({ typed: 2, title: 'Title one', lastBy: 'person' });
+    // The last line without its line break counts, and counts once when the break comes.
+    fs.appendFileSync(file, userLine('third'));
+    expect(one().typed).toBe(3);
+    fs.appendFileSync(file, '\n');
+    expect(one().typed).toBe(3);
+  });
+
+  it('another text under the same name — shorter, or longer with another beginning or end — is read whole', () => {
+    expect(one().title).toBe('Title one');
+    fs.writeFileSync(file, [startedOn('mac'), userLine('a'), titleLine('Short')].join('\n') + '\n');
+    expect(one()).toMatchObject({ title: 'Short', typed: 1 });
+    fs.writeFileSync(file, [startedOn('mac2'), userLine('b'), titleLine('Longer now')].join('\n') + '\n');
+    expect(one()).toMatchObject({ title: 'Longer now', typed: 1, machine: 'mac2' });
+  });
+
+  it('the profile names another closing skill — the kept reading answers for it too', () => {
+    fs.appendFileSync(file, commandLine('my:close') + '\n');
+    fs.utimesSync(file, new Date(), new Date());
+    expect(one().finished).toBe(false);
+    alter('Title one', 'Title two');
+    expect(one(['my:close'])).toMatchObject({ finished: true, title: 'Title one' });
+    expect(one(['vdm:wrap']).finished).toBe(false);
+  });
+
+  it('what is kept is broken, of another vdx, or cannot be kept — read whole, the same answer', () => {
+    expect(one().title).toBe('Title one');
+    const kept = path.join(cache(), `${ID.a}.json`);
+    expect(fs.statSync(kept).mode & 0o777).toBe(0o600);
+    fs.writeFileSync(kept, '{"reader":');
+    expect(one().title).toBe('Title one');
+    alter('Title one', 'Title two');
+    fs.writeFileSync(kept, JSON.stringify({ ...JSON.parse(fs.readFileSync(kept, 'utf8')), reader: 'older' }));
+    expect(one().title).toBe('Title two');
+    fs.rmSync(path.join(home, '.cache'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.cache'), 'not a folder');
+    expect(one().title).toBe('Title two');
+  });
+
+  it('a transcript that is gone leaves nothing kept once the whole list is read', () => {
+    writeConversation(path.join(home, '.claude'), root, other, [userLine('x')], 1);
+    list();
+    fs.rmSync(file);
+    list();
+    expect(fs.readdirSync(cache()).sort()).toEqual([`${other}.json`, `${ID.a}.json`]);
+    list([], Infinity);
+    expect(fs.readdirSync(cache())).toEqual([`${other}.json`]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('one that refuses to be read is named, one that went away is not', () => {
+    writeConversation(path.join(home, '.claude'), root, other, [userLine('x')], 1);
+    fs.chmodSync(file, 0);
+    const unread: string[][] = [];
+    const seen = listConversations({
+      env: {},
+      home,
+      projectRoot: root,
+      unread: (id, why) => unread.push([id, why]),
+    });
+    expect(seen.map((c) => c.id)).toEqual([other]);
+    expect(unread).toEqual([[ID.a, 'EACCES']]);
+    readConversation(path.join(home, 'gone.jsonl'), new Date(), [], { home, unread: (w) => unread.push([w]) });
+    expect(unread).toHaveLength(1);
   });
 });
 

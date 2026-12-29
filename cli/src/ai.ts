@@ -3165,11 +3165,19 @@ function conversationContext(
 ) {
   const host = plan.host;
   const same = sameMachine;
+  // The transcripts that are there and cannot be read, with the reason: no row stands for one.
+  const unreadHere = new Map<string, string>();
   // An intercom or HQ session's conversations are its own: a start of the person's never continues one.
   const listed =
     plan.resumeArgs.length === 0
       ? []
-      : listConversations({ env: deps.env, home: deps.home, projectRoot: plan.projectRoot, wrapSkills });
+      : listConversations({
+          env: deps.env,
+          home: deps.home,
+          projectRoot: plan.projectRoot,
+          wrapSkills,
+          unread: (id, why) => unreadHere.set(id, why),
+        });
   // Nor a program's run through the SDK: nobody sits at it.
   const persons = listed.filter(isPersons);
   const asideCount = listed.length - persons.length;
@@ -3307,6 +3315,7 @@ function conversationContext(
     same,
     all,
     asideCount,
+    unreadHere,
     onlyAside,
     root,
     atSeat,
@@ -3832,6 +3841,7 @@ function boardStart(
       projectRoot: plan.projectRoot,
       limit: Infinity,
       wrapSkills,
+      unread: (id, why) => k.unreadHere.set(id, why),
     }).filter((c) => isPersons(c) || (c.hq && !c.mail && !c.automated));
   // The command that reaches a row from this seat (Sidetrack #7): a running agent by its conversation,
   // which attaches to it, on its machine; a conversation nobody runs, continued there.
@@ -3872,27 +3882,31 @@ function boardStart(
         : 'new work in a new session';
     return `finished — ${what}: ${newWorkOf(c)}`;
   };
-  const notRead = [
+  // Asked for after the conversations are read: which of them could not be is known only then.
+  const notRead = () => [
     ...(lostWords.notRead ?? []),
+    ...[...k.unreadHere].map(
+      ([id, why]) => `cannot read the transcript of conversation ${id.slice(0, 8)} (${why}): it is not listed`,
+    ),
     ...[...k.reach].flatMap(([m, r]) => (r?.report?.notRead ?? []).map((n) => `on ${m}, ${n}`)),
   ];
   // At a terminal the list is a table: titles bold, commands dim, captions cut to its width.
   const look = {
     ...lostWords,
-    notRead,
     command: reachOf,
     color: deps.interactive && !deps.env['NO_COLOR'],
     columns: deps.interactive ? deps.columns : undefined,
     pickerColumns: deps.interactive && deps.columns ? rowsWidth(deps.columns) : undefined,
   };
-  const make = (limit: number | 'all') =>
-    buildBoard({
+  const make = (limit: number | 'all') => {
+    const conversations = limit === 'all' ? everyOne() : k.all;
+    return buildBoard({
       project: plan.project,
       host: plan.host,
       seat: plan.seat,
       agents,
       sessions,
-      conversations: limit === 'all' ? everyOne() : k.all,
+      conversations,
       unread: files.size - k.all.length - k.asideCount,
       machineOf,
       behind,
@@ -3904,7 +3918,9 @@ function boardStart(
       machineIcons,
       reach: mode === 'print' ? offerOf : undefined,
       ...look,
+      notRead: notRead(),
     });
+  };
   const show = (b: Board, to: (line: string) => void) => {
     for (const l of b.lines) to(l);
   };
@@ -3916,7 +3932,7 @@ function boardStart(
     const read = new Map(k.all.map((c) => [c.id, c]));
     const typed = typedHere(deps.env, deps.home, new Set(found.map((f) => f.id)));
     const conversations = found
-      .map((f) => read.get(f.id) ?? readConversation(f.file, f.updated, wrapSkills))
+      .map((f) => read.get(f.id) ?? readConversation(f.file, f.updated, wrapSkills, { home: deps.home }))
       .filter((c): c is Conversation => c !== null && isPersons(c))
       .map((c) => (read.has(c.id) ? c : { ...c, typedHere: typed.has(c.id) }));
     const ids = new Set(conversations.map((c) => c.id));
@@ -3943,6 +3959,7 @@ function boardStart(
       restoreWhat: lostWords.what,
       machineIcons,
       ...look,
+      notRead: notRead(),
     });
   };
   // `--list --json` (vdx-ai-predictable Sidetrack #26): the same rows for a program — echelon's sheet of what was
@@ -3955,14 +3972,15 @@ function boardStart(
       lastTurnBy: (c?.lastBy ?? null) as 'person' | 'session' | 'working' | null,
     });
     const marked = new Map(k.all.map((c) => [c.id, c]));
+    const everyone = everyOne();
     return {
       vdx: deps.version ?? null,
       project: plan.project,
       machine: plan.host,
       seat: plan.seat,
       silent: [...k.reach].filter(([, r]) => r === null).map(([m]) => m),
-      // Not empty — `agents` may lack some that run: what of it could not be read, in words.
-      notRead,
+      // Not empty — `agents` or `conversations` may lack some: what of them could not be read, in words.
+      notRead: notRead(),
       agents: agents.map((a) => {
         const state = agentState(a);
         const t = turns(conversationOf(a));
@@ -3982,7 +4000,7 @@ function boardStart(
           command: reachOf({ kind: 'agent', agent: a }),
         };
       }),
-      conversations: everyOne()
+      conversations: everyone
         .map((c) => marked.get(c.id) ?? c)
         .filter((c) => !isEmpty(c) && !busy.has(c.id))
         .map((c) => {

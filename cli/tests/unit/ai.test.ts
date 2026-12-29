@@ -4577,6 +4577,21 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
       expect(listed(deps()).notRead).toEqual([]);
     });
 
+    it.skipIf(process.getuid?.() === 0)('a transcript that cannot be read: no row, and the note names it', () => {
+      const file = writeConversation(cc(), root, ID.a, [userLine('kept away')], 5);
+      writeConversation(cc(), root, ID.b, [userLine('in sight')], 5);
+      fs.chmodSync(file, 0);
+      try {
+        const note = 'cannot read the transcript of conversation aaaaaaaa (EACCES): it is not listed';
+        expect(listed(deps()).notRead).toEqual([note]);
+        expect(runAi({ ...opts, path: root, list: true }, deps())).toBe(EXIT_OK);
+        expect(text()).toContain(`note: ${note}`);
+        expect(text()).not.toContain('nothing runs now');
+      } finally {
+        fs.chmodSync(file, 0o600);
+      }
+    });
+
     it('nobody runs and the profile does not read: not «nothing runs now»', () => {
       expect(runAi({ ...opts, path: root, list: true }, unplugged(deps()))).toBe(EXIT_OK);
       expect(text()).toContain('nothing seen running, but not everything could be read — see the notes');

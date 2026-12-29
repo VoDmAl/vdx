@@ -1287,10 +1287,16 @@ ai@<машина>` для другой), разговор — то же для �
 — it opens as asked; new work on its topic goes to a new session: <команда>` — id приходит и мимо списка: из журнала,
 листа дня, письма; о копии, которую опережает другая машина, строки нет.
 
+Список читает каждый транскрипт проекта целиком один раз (с 0.89; `vdx-ai-predictable` DL #41): что из него узнал, хранит в
+`~/.cache/vdx/transcripts/<папка>/<id>.json` (у каждой машины своё, права 0600), и в следующий раз читает только
+дописанное. Файл стал короче, сменил начало или конец прочитанного, код чтения в vdx другой — снова целиком. Удалить папку
+можно всегда: следующий список прочтёт всё заново.
+
 `--list --json` (с 0.72; письмо echelon `list-owner-last-turn`, лист штабов «Начато, не доведено», кристалл
 `vdx-ai-predictable`, Sidetrack #26) — те же строки одним объектом JSON для программы: `vdx`, `project`, `machine`
 (где шёл список), `seat`, `silent` (машины, что не ответили), `notRead` (с 0.88 — чего ещё не прочитано, словами: при
-непустом `silent` или `notRead` пустой `agents` не значит, что никто не идёт); `agents` — идущие агенты всех машин (`machine`,
+непустом `silent` или `notRead` пустой `agents` не значит, что никто не идёт; с 0.89 — и каждый транскрипт, который есть,
+но не читается: `cannot read the transcript of conversation <id> (EACCES): it is not listed`); `agents` — идущие агенты всех машин (`machine`,
 `session`, `pid`, `conversation`, `state` — `working` | `waiting` | `draft` | `empty` | `finished` | `idle`, `mode` —
 `focused` | `hq` | `intercom` | null, `by`, `topic`, `title`, `openAt`, `command`); `conversations` — все разговоры,
 которые никто не ведёт, как их показывает `a` (`id`, `machine`, `updated`, `state` — `unfinished` | `finished` |

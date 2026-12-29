@@ -1,6 +1,15 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { at, dict, str } from './narrow.ts';
+import {
+  dropGone,
+  readerId,
+  readTranscript,
+  transcriptCache,
+  type TranscriptReader,
+  utf8,
+  whyUnread,
+} from './transcript-cache.ts';
 
 /**
  * Claude Code conversations of a project, and the machine each one was last
@@ -276,163 +285,199 @@ export function startHookTexts(entry: unknown): string[] {
   }
 }
 
+/** An entry of a transcript: its number in it — an order, not a clock — and its clock, ms; null — it carries none. */
+type Mark = [entry: number, clock: number | null];
+
+/** What a transcript says as far as it was read, line by line; plain JSON: it is kept between readings. */
+interface TranscriptState {
+  entries: number;
+  machine: string | null;
+  mail: boolean;
+  hq: boolean;
+  by: 'hq' | 'letter' | 'agent' | null;
+  topic: string | null;
+  aiTitle: string | null;
+  lastPrompt: string | null;
+  turns: boolean;
+  bornClear: boolean;
+  typed: number;
+  entrypoint: string | null;
+  /** The last run of every skill and command: which of them end a conversation, the profile says (`wrap_skills`). */
+  ran: Record<string, Mark>;
+  /** The last close, or `vdx ai --done`. */
+  closed: Mark | null;
+  /** The last prompt typed. */
+  typedLast: Mark | null;
+  // The person's last turn and the session's last word (vdx-ai-predictable Sidetrack #26). A start an agent made gives
+  // its opening prompt as the person's: it is passed over once.
+  person: Mark | null;
+  marked: boolean;
+  opening: boolean;
+  sessionLast: number;
+}
+
+const startState = (): TranscriptState => ({
+  entries: 0,
+  machine: null,
+  mail: false,
+  hq: false,
+  by: null,
+  topic: null,
+  aiTitle: null,
+  lastPrompt: null,
+  turns: false,
+  bornClear: false,
+  typed: 0,
+  entrypoint: null,
+  ran: {},
+  closed: null,
+  typedLast: null,
+  person: null,
+  marked: false,
+  opening: false,
+  sessionLast: -1,
+});
+
+/** One line of a transcript into what is known of it; `line` — a character per byte (transcript-cache.ts). */
+function readLine(s: TranscriptState, line: string): void {
+  const n = ++s.entries;
+  // Cheap filters first: transcripts run to megabytes, and only these lines matter.
+  const isHook =
+    (line.includes('"hook_additional_context"') ||
+      (line.includes('"hook_success"') && line.includes('SessionStart'))) &&
+    (line.includes(MACHINE_LINE_PREFIX) || line.includes(TOPIC_LINE_PREFIX));
+  const isTitle = line.includes('"ai-title"') || line.includes('"last-prompt"');
+  const isUser = line.includes('"type":"user"');
+  if (isUser) s.turns = true;
+  const isTurn = isUser && !line.includes('"tool_result"');
+  const isSkill = line.includes('"name":"Skill"');
+  const isClose = line.includes('"name":"Bash"') && (line.includes('close') || line.includes('--done'));
+  // The session's word: an assistant entry of this conversation, not a subagent's; counted, not read.
+  if (!isUser && line.includes('"type":"assistant"') && !line.includes('"isSidechain":true')) s.sessionLast = n;
+  const isHuman =
+    line.includes('"turnOrigin":"human"') || (line.includes('"queued_command"') && line.includes('"human"'));
+  if (!isHook && !isTitle && !isTurn && !isSkill && !isClose && !isHuman) return;
+  let entry: unknown;
+  try {
+    entry = JSON.parse(utf8(line));
+  } catch {
+    return;
+  }
+  const type = at(entry, 'type');
+  const title = str(at(entry, 'aiTitle'));
+  const prompt = str(at(entry, 'lastPrompt'));
+  const clock = (): number | null => {
+    const t = Date.parse(str(at(entry, 'timestamp')) ?? '');
+    return Number.isNaN(t) ? null : t;
+  };
+  // The person's turn, as the harness marks it: a prompt, a command, one queued while the agent worked.
+  const human =
+    (type === 'user' &&
+      at(entry, 'turnOrigin') === 'human' &&
+      at(entry, 'isMeta') !== true &&
+      at(entry, 'isCompactSummary') !== true &&
+      at(entry, 'isSidechain') !== true) ||
+    (type === 'attachment' &&
+      at(entry, 'attachment', 'type') === 'queued_command' &&
+      at(entry, 'attachment', 'origin', 'kind') === 'human');
+  if (human) {
+    s.marked = true;
+    if (s.opening) s.opening = false;
+    else s.person = [n, clock() ?? s.person?.[1] ?? null];
+  }
+  if (type === 'user') {
+    s.entrypoint ??= str(at(entry, 'entrypoint')) ?? null;
+    const said = userText(entry);
+    if (!said) return;
+    const command = said.match(COMMAND_RE)?.[1];
+    if (command === 'clear' && s.typed === 0) {
+      s.bornClear = true;
+      return;
+    }
+    if (command) s.ran[command] = [n, clock()];
+    // The person's own `! vdx ai --done` marks the session as the agent's does.
+    if (isCloseCommand(said.match(BASH_INPUT_RE)?.[1] ?? '')) s.closed = [n, clock()];
+    // `!` commands, hooks' and channels' texts come tagged; a prompt the person typed does not.
+    else if (!command && !said.startsWith('<')) {
+      s.typed++;
+      s.typedLast = [n, clock()];
+    }
+  } else if (type === 'assistant') {
+    const skill = skillRun(entry);
+    if (skill) s.ran[skill] = [n, clock()];
+    if (closeRun(entry)) s.closed = [n, clock()];
+  } else if (type === 'ai-title' && title !== undefined) s.aiTitle = title;
+  else if (type === 'last-prompt' && prompt !== undefined) s.lastPrompt = prompt;
+  else if (type === 'attachment') {
+    for (const part of startHookTexts(entry)) {
+      const label = part.match(MACHINE_LINE_RE)?.[1];
+      if (label && LABEL_RE.test(label)) {
+        s.machine = label;
+        // The same text says whether that start was an intercom session's.
+        s.mail = part.includes(INTERCOM_LINE_PREFIX) || part.includes(FORMER_INTERCOM_LINE_PREFIX);
+        s.hq = part.includes(HQ_LINE_PREFIX);
+        // The same start's: a start the person made says nothing, and an earlier agent's mark goes.
+        s.by = (part.match(STARTED_BY_RE)?.[1] as 'hq' | 'letter' | 'agent' | undefined) ?? null;
+        // Its opening prompt is the agent's or the letter's, though the harness marks it the person's.
+        s.opening = s.by !== null || s.mail;
+      }
+      s.topic = part.match(TOPIC_LINE_RE)?.[1] ?? s.topic;
+    }
+  }
+}
+
+let reader: TranscriptReader<TranscriptState> | undefined;
+
 /**
  * Read one transcript; null when nobody ever wrote in it — there is nothing to continue.
  * `wrapSkills` — the skills that end a conversation (`session.wrap_skills`), run by the agent
- * or typed as a command.
+ * or typed as a command. `home` — with it, only what was written since the last reading is read
+ * (transcript-cache.ts). `unread` gets the reason when the file is there and cannot be read.
  */
-export function readConversation(file: string, updated: Date, wrapSkills: readonly string[] = []): Conversation | null {
-  let text: string;
+export function readConversation(
+  file: string,
+  updated: Date,
+  wrapSkills: readonly string[] = [],
+  { home, unread }: { home?: string; unread?: (why: string) => void } = {},
+): Conversation | null {
+  reader ??= { id: readerId(import.meta.url), start: startState, line: readLine };
+  let s: TranscriptState;
   try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
+    s = readTranscript(file, reader, home === undefined ? null : transcriptCache(home));
+  } catch (e) {
+    const why = whyUnread(e);
+    if (why) unread?.(why);
     return null;
   }
-  let machine: string | null = null;
-  let mail = false;
-  let hq = false;
-  let by: 'hq' | 'letter' | 'agent' | null = null;
-  let topic: string | null = null;
-  let aiTitle: string | null = null;
-  let lastPrompt: string | null = null;
-  let turns = false;
-  let bornClear = false;
-  let typed = 0;
-  let entrypoint: string | undefined;
-  // Where the last wrap ran and the last prompt was typed: an order of entries, not of clocks.
-  let wrapAt = -1;
-  let wrapClock: Date | null = null;
-  let typedAt = -1;
-  // The person's last turn and the session's last word (vdx-ai-predictable Sidetrack #26): entry numbers, and the
-  // clock of that turn. A start an agent made gives its opening prompt as the person's: it is passed over once.
-  let personLine = -1;
-  let personAt: Date | null = null;
-  let typedClock: Date | null = null;
-  let marked = false;
-  let opening = false;
-  let sessionLine = -1;
-  const wraps = new Set(wrapSkills);
-  let n = 0;
-  for (const line of text.split('\n')) {
-    n++;
-    // Cheap filters first: transcripts run to megabytes, and only these lines matter.
-    const isHook =
-      (line.includes('"hook_additional_context"') ||
-        (line.includes('"hook_success"') && line.includes('SessionStart'))) &&
-      (line.includes(MACHINE_LINE_PREFIX) || line.includes(TOPIC_LINE_PREFIX));
-    const isTitle = line.includes('"ai-title"') || line.includes('"last-prompt"');
-    const isUser = line.includes('"type":"user"');
-    if (!turns && isUser) turns = true;
-    const isTurn = isUser && !line.includes('"tool_result"');
-    const isSkill = wraps.size > 0 && line.includes('"name":"Skill"');
-    const isClose = line.includes('"name":"Bash"') && (line.includes('close') || line.includes('--done'));
-    // The session's word: an assistant entry of this conversation, not a subagent's; counted, not read.
-    if (line.includes('"type":"assistant"') && !line.includes('"type":"user"') && !line.includes('"isSidechain":true'))
-      sessionLine = n;
-    const isHuman =
-      line.includes('"turnOrigin":"human"') || (line.includes('"queued_command"') && line.includes('"human"'));
-    if (!isHook && !isTitle && !isTurn && !isSkill && !isClose && !isHuman) continue;
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const type = at(entry, 'type');
-    const title = str(at(entry, 'aiTitle'));
-    const prompt = str(at(entry, 'lastPrompt'));
-    const clock = (): Date | null => {
-      const t = Date.parse(str(at(entry, 'timestamp')) ?? '');
-      return Number.isNaN(t) ? null : new Date(t);
-    };
-    // The person's turn, as the harness marks it: a prompt, a command, one queued while the agent worked.
-    const human =
-      (type === 'user' &&
-        at(entry, 'turnOrigin') === 'human' &&
-        at(entry, 'isMeta') !== true &&
-        at(entry, 'isCompactSummary') !== true &&
-        at(entry, 'isSidechain') !== true) ||
-      (type === 'attachment' &&
-        at(entry, 'attachment', 'type') === 'queued_command' &&
-        at(entry, 'attachment', 'origin', 'kind') === 'human');
-    if (human) {
-      marked = true;
-      if (opening) opening = false;
-      else {
-        personLine = n;
-        personAt = clock() ?? personAt;
-      }
-    }
-    if (type === 'user') {
-      entrypoint ??= str(at(entry, 'entrypoint'));
-      const said = userText(entry);
-      if (!said) continue;
-      const command = said.match(COMMAND_RE)?.[1];
-      if (command === 'clear' && typed === 0) bornClear = true;
-      else if (command && wraps.has(command)) {
-        wrapAt = n;
-        wrapClock = clock();
-      }
-      // The person's own `! vdx ai --done` marks the session as the agent's does.
-      else if (isCloseCommand(said.match(BASH_INPUT_RE)?.[1] ?? '')) {
-        wrapAt = n;
-        wrapClock = clock();
-      }
-      // `!` commands, hooks' and channels' texts come tagged; a prompt the person typed does not.
-      else if (!command && !said.startsWith('<')) {
-        typed++;
-        typedAt = n;
-        typedClock = clock();
-      }
-    } else if (type === 'assistant') {
-      const skill = skillRun(entry);
-      if ((skill && wraps.has(skill)) || closeRun(entry)) {
-        wrapAt = n;
-        wrapClock = clock();
-      }
-    } else if (type === 'ai-title' && title !== undefined) aiTitle = title;
-    else if (type === 'last-prompt' && prompt !== undefined) lastPrompt = prompt;
-    else if (type === 'attachment') {
-      for (const part of startHookTexts(entry)) {
-        const label = part.match(MACHINE_LINE_RE)?.[1];
-        if (label && LABEL_RE.test(label)) {
-          machine = label;
-          // The same text says whether that start was an intercom session's.
-          mail = part.includes(INTERCOM_LINE_PREFIX) || part.includes(FORMER_INTERCOM_LINE_PREFIX);
-          hq = part.includes(HQ_LINE_PREFIX);
-          // The same start's: a start the person made says nothing, and an earlier agent's mark goes.
-          by = (part.match(STARTED_BY_RE)?.[1] as 'hq' | 'letter' | 'agent' | undefined) ?? null;
-          // Its opening prompt is the agent's or the letter's, though the harness marks it the person's.
-          opening = by !== null || mail;
-        }
-        topic = part.match(TOPIC_LINE_RE)?.[1] ?? topic;
-      }
-    }
+  if (!s.turns) return null;
+  // The last wrap or close and the last prompt typed: an order of entries, not of clocks.
+  const typedAt = s.typedLast?.[0] ?? -1;
+  let wrap: Mark = s.closed ?? [-1, null];
+  for (const w of wrapSkills) {
+    const ran = Object.hasOwn(s.ran, w) ? s.ran[w]! : wrap;
+    if (ran[0] > wrap[0]) wrap = ran;
   }
-  if (!turns) return null;
-  const id = path.basename(file, '.jsonl');
+  const finished = wrap[0] > typedAt;
   // Before the harness marked turns: the last prompt typed.
-  if (!marked && typedAt >= 0) {
-    personLine = typedAt;
-    personAt = typedClock;
-  }
+  const person = s.marked ? s.person : s.typedLast;
+  const date = (ms: number | null | undefined) => (ms == null ? null : new Date(ms));
   return {
-    id,
+    id: path.basename(file, '.jsonl'),
     updated,
-    machine,
+    machine: s.machine,
     typedHere: false,
-    title: aiTitle ?? lastPrompt,
-    mail,
-    hq,
-    by,
-    topic,
-    bornClear,
-    typed,
-    personAt,
-    lastBy: personLine < 0 && sessionLine < 0 ? null : sessionLine > personLine ? 'session' : 'person',
-    finished: wrapAt > typedAt,
-    finishedAt: wrapAt > typedAt ? wrapClock : null,
-    automated: entrypoint?.startsWith('sdk') === true,
+    title: s.aiTitle ?? s.lastPrompt,
+    mail: s.mail,
+    hq: s.hq,
+    by: s.by,
+    topic: s.topic,
+    bornClear: s.bornClear,
+    typed: s.typed,
+    personAt: date(person?.[1]),
+    lastBy: !person && s.sessionLast < 0 ? null : s.sessionLast > (person?.[0] ?? -1) ? 'session' : 'person',
+    finished,
+    finishedAt: finished ? date(wrap[1]) : null,
+    automated: s.entrypoint?.startsWith('sdk') === true,
   };
 }
 
@@ -456,7 +501,7 @@ export function conversationTopic(input: {
       projectDirName(root),
       `${input.id}.jsonl`,
     );
-    const topic = readConversation(file, new Date())?.topic;
+    const topic = readConversation(file, new Date(), [], { home: input.home })?.topic;
     if (topic) return topic;
   }
   return null;
@@ -616,16 +661,29 @@ export function copyAhead(theirs: TranscriptCopy, ours: TranscriptCopy | null): 
 
 /**
  * The project's conversations, newest first; at most `limit` files are read — the rest stay
- * unread, `conversationFiles` counts them. `wrapSkills` as in readConversation.
+ * unread, `conversationFiles` counts them. `wrapSkills` as in readConversation. `unread` gets each
+ * transcript that is there and cannot be read: it is no row, and the list has to say so.
  */
 export function listConversations(
-  input: ProjectInput & { limit?: number; wrapSkills?: readonly string[] },
+  input: ProjectInput & {
+    limit?: number;
+    wrapSkills?: readonly string[];
+    unread?: (id: string, why: string) => void;
+  },
 ): Conversation[] {
   const files = conversationFiles(input);
+  if (input.limit === Infinity)
+    dropGone(
+      transcriptCache(input.home),
+      files.map((f) => f.file),
+    );
   const seen = new Set<string>();
   const out: Conversation[] = [];
   for (const f of files.slice(0, input.limit ?? 30)) {
-    const c = readConversation(f.file, f.updated, input.wrapSkills);
+    const c = readConversation(f.file, f.updated, input.wrapSkills, {
+      home: input.home,
+      unread: (why) => input.unread?.(path.basename(f.file, '.jsonl'), why),
+    });
     if (c && !seen.has(c.id)) {
       seen.add(c.id);
       out.push(c);
@@ -897,7 +955,7 @@ export function conversationById(
     } catch {
       continue;
     }
-    const c = readConversation(file, updated, input.wrapSkills);
+    const c = readConversation(file, updated, input.wrapSkills, { home: input.home });
     if (c) return { ...c, typedHere: typedHere(input.env, input.home, new Set([c.id])).has(c.id) };
   }
   return null;
