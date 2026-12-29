@@ -495,7 +495,7 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
 `@vdx_opening` заново — хеш нового промпта, нет промпта или метки `@vdx_by` — пусто; `@vdx_by` и `@vdx_by_session` не
 менять (DL #13). Тест, красный без правки.
 
-**Status:** в `main` 2026-12-29, выйдет в 0.88.0; после выпуска — ответ с версией (Next actions)
+**Status:** done — 2026-12-29: в 0.88.0, на станциях; ответ отправлен
 
 ## Next actions
 
@@ -506,10 +506,9 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
       который штаб поднимет на 0.87.0; check: `/vdm:intercom check`
 - [x] Sidetrack #11: `@vdx_opening` по промпту нового разговора и в своей панели, с тестом — 2026-12-29: `setPaneOpening`
       в ветке перезапуска `runAi`; `@vdx_by` и `@vdx_by_session` прежние, нет промпта или `@vdx_by` пуст — пусто; тест
-      красный без правки. Выйдет в 0.88.0
-- [ ] Sidetrack #11, после выпуска: ответ echelon с версией — `/vdm:intercom reply
-      vdx-by-remote-start-and-opening-hash-outcome-outcome` (письмо отложено во входящих) — when: выпуск с правкой; check:
-      `npm view @vodmal/vdx-cli version`
+      красный без правки. В 0.88.0
+- [x] Sidetrack #11, после выпуска: ответ с версией — 2026-12-29: `reply` на
+      `vdx-by-remote-start-and-opening-hash-outcome-outcome`; 0.88.0 на станциях с 13:19 EST
 - [x] Sidetrack #8 (а), (б): `vdx ai@<машина>` передаёт отметку, ♻ и `--restart --new` ставят её заново — `22489b1`,
       тесты красные без правки; (б) живьём на m3 сборкой из дерева (DL #13)
 - [x] 2026-12-24 на 0.86.0: `agent | vdx@lft %103 lft | 6588292f…`, строка `--check` в транскрипте — Sidetrack #8 (а) живьём — шаг с lft на m3 с 🤖 — when: 0.86.0 на обеих станциях; check: на m3

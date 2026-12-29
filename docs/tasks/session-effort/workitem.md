@@ -139,8 +139,8 @@ effort: семь пунктов отправлены t23b-program письмом
       только вход в npm; на m3 и lft стоит
 - [ ] Sidetrack #1 вживую: `--check` на сессии, в чьём промпте есть слова «--effort xhigh», — when: шаг, который infra-hq поднимет
       на 0.87.0; check: `/vdm:intercom check`
-- [x] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` — 2026-12-29, выйдет в 0.88.0
-- [ ] Sidetrack #2 вживую: строка `⚠` у настоящей HQ-сессии — when: 0.88.0 и плагин 0.16.8 на станции, HQ на модели без окна;
+- [x] Sidetrack #2: строка в `vdx ai --check`; `reply` на `hq-model-without-window-signal` — 2026-12-29, в 0.88.0, на станциях
+- [ ] Sidetrack #2 вживую: строка `⚠` у настоящей HQ-сессии — when: HQ на модели без окна (0.88.0 уже на станциях);
       check: `grep -l 'this HQ session runs on' ~/.claude/projects/*/*.jsonl`
 - [x] DL #1: ключ `--effort` у `vdx ai --focused` — 2026-12-27: не делаем, DL #5
 - [x] Письмо `effort-silent-drop-on-new-model` — 2026-12-27: закрыто; ответ на `missing-args-reads-prompt` ушёл с `55fc771`
