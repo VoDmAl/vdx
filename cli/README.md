@@ -79,13 +79,14 @@ vdx ai --state [project-path] [--conversation <id>]   # the tmux option @vdx_sta
 # Within, into, out of or beside Syncthing: its folders pause while it moves; copies Syncthing would merge — one goes
 # After the questions it goes on by itself: a closed terminal, Ctrl-C, /clear do not stop it. An mv that fails on
 # one machine puts the project back on all; a reboot or a kill — vdx doctor names the move, --resume goes on with it
-vdx move <project-path>... <folder> [--dry-run]
+vdx move <project-path>... <folder> [--leave-link] [--dry-run]
 vdx take --resume [--dry-run]       # the interrupted move, take or shelve of this machine
 
 # The same onto the desk (move.desk) and back onto the shelf (move.shelf): take leaves a relative link on the shelf
 # at the project's place; shelve puts it there and keeps its own work (commits, stashes, changes, ignored files)
-# beside the clone in <place>.own/, which the next take brings back
-vdx take <project-path>... [--in <group>] [--dry-run]
+# beside the clone in <place>.own/, which the next take brings back. --leave-link (take, move): the old place gets a
+# link to the new one, the same on every machine
+vdx take <project-path>... [--in <group>] [--leave-link] [--dry-run]
 vdx shelve <project-path>... [--dry-run]
 
 # A new clone straight onto the shelf, <shelf>/<host>/<group>/<repo>; a clone of the same remote that is there already

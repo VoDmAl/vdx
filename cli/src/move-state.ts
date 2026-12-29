@@ -69,6 +69,11 @@ export interface MoveItem {
   linkOn: string[];
   /** Where the shelf has its link already. */
   linkedOn: string[];
+  /**
+   * `--leave-link`: a link at the old place to the new one, the same text on every machine whose copy moved, made in
+   * the pause — one made after it, on one machine, goes with the other's deletion of the old place.
+   */
+  left?: { path: string; target: string };
   /** Said once it has moved: the copies that stay, a memory path of another machine's own copy. */
   after: string[];
 
@@ -98,6 +103,8 @@ export interface MoveCommand {
   folder?: string;
   /** `vdx take --in`. */
   group?: string;
+  /** `--leave-link` of `vdx move` and `vdx take`. */
+  leaveLink?: boolean;
 }
 
 export interface MoveState extends MoveNote {

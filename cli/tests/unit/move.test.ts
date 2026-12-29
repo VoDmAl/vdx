@@ -549,6 +549,93 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
     }
   });
 
+  // A tool of move.after looked for itself by the old path, and every session's hooks went by it for the 25 minutes of
+  // the scan after the move.
+  describe('--leave-link: the old place leads to the new one', () => {
+    const run = (input: Partial<Parameters<typeof runTake>[0]> = {}, over: Partial<MoveDeps> = {}) =>
+      runTake({ sources: [projDir(here)], group: 'GA', leaveLink: true, dryRun: false, ...input }, deps(over));
+    const old = (home: string) => fs.readlinkSync(projDir(home));
+
+    it('the same link on every machine, made before the first folder is resumed, there for move.after', () => {
+      const seen: string[][] = [];
+      const d = deps();
+      const look = () =>
+        seen.push([here, m3].map((h) => (fs.existsSync(path.join(projDir(h), 'README.md')) ? old(h) : '')));
+      const sh = (script: string) => {
+        if (script.includes('paused set false') && !script.includes('paused set true')) look();
+        return d.sh(script);
+      };
+      const hook = (command: string, env: Record<string, string>) => {
+        look();
+        return d.hook(command, env);
+      };
+      expect(run({}, { sh, hook }), logs.join('\n')).toBe(EXIT_MOVED);
+      const link = '../Working/desk/GA/proj';
+      expect(seen.length).toBeGreaterThan(1);
+      for (const at of seen) expect(at).toEqual([link, link]);
+      for (const home of [here, m3]) expect(fs.readlinkSync(onShelf(home))).toBe('../../../desk/GA/proj');
+      expect(logs.join('\n')).toContain(`✓ proj: link ~/AI Projects/proj → ${link} on here, m3`);
+    });
+
+    it('--dry-run names it and makes none; without the key the old place is empty and the plan says nothing of it', () => {
+      expect(run({ dryRun: true })).toBe(EXIT_MOVED);
+      const line = 'old place: a link stays — ~/AI Projects/proj → ../Working/desk/GA/proj, on here, m3';
+      expect(logs.join('\n')).toContain(line);
+      for (const home of [here, m3]) expect(fs.lstatSync(projDir(home)).isDirectory()).toBe(true);
+      logs.length = 0;
+      expect(run({ leaveLink: false })).toBe(EXIT_MOVED);
+      expect(logs.join('\n')).not.toContain('old place: a link');
+      for (const home of [here, m3]) expect(fs.lstatSync(projDir(home), { throwIfNoEntry: false })).toBeUndefined();
+    });
+
+    it('a desk outside the home: the link has its path whole', () => {
+      const out = path.join(base, 'disk');
+      const env = path.join(base, 'env.yaml');
+      fs.writeFileSync(env, fs.readFileSync(env, 'utf8').replace('desk: ~/Working/desk', `desk: ${out}`));
+      expect(run({ dryRun: true }), logs.join('\n')).toBe(EXIT_MOVED);
+      expect(logs.join('\n')).toContain(`a link stays — ~/AI Projects/proj → ${out}/GA/proj, on here, m3`);
+    });
+
+    it('taken from the shelf: the one link, the shelf has it at that very place', () => {
+      for (const home of [here, m3]) {
+        fs.mkdirSync(path.dirname(onShelf(home)), { recursive: true });
+        fs.renameSync(projDir(home), onShelf(home));
+      }
+      expect(run({ sources: [onShelf(here)], group: undefined })).toBe(EXIT_MOVED);
+      for (const home of [here, m3]) expect(fs.readlinkSync(onShelf(home))).toBe('../../../desk/proj');
+      expect(logs.join('\n')).not.toContain('old place: a link');
+    });
+
+    it('the mv fails on the other machine: the project is back on both, no link in its way', () => {
+      fs.mkdirSync(path.join(desk(m3), 'GA'));
+      fs.chmodSync(path.join(desk(m3), 'GA'), 0o500);
+      try {
+        expect(run()).toBe(EXIT_FAILED);
+      } finally {
+        fs.chmodSync(path.join(desk(m3), 'GA'), 0o700);
+      }
+      for (const home of [here, m3]) {
+        expect(fs.lstatSync(projDir(home)).isDirectory()).toBe(true);
+        expect(fs.existsSync(path.join(projDir(home), 'node_modules', 'x.js'))).toBe(true);
+      }
+      expect(logs.join('\n')).toContain("vdx take '~/AI Projects/proj' --in GA --leave-link");
+    });
+
+    it('something is at the old place again: it stays, and the command that makes the link is named', () => {
+      const d = deps();
+      const ssh = (args: string[]) => {
+        const ran = d.ssh(args);
+        if (args.at(-1)!.includes('say "moved 0"')) write(path.join(projDir(m3), 'log.txt'), 'written meanwhile\n');
+        return ran;
+      };
+      expect(run({}, { ssh })).toBe(EXIT_FAILED);
+      expect(fs.readFileSync(path.join(projDir(m3), 'log.txt'), 'utf8')).toBe('written meanwhile\n');
+      expect(logs.join('\n')).toMatch(
+        /✗ proj: no link ~\/AI Projects\/proj on m3 \(exit 3\) — on every machine: ln -s .*Working\/desk\/GA\/proj/,
+      );
+    });
+  });
+
   it('take of a project in its place: the missing link only, on the machine that lacks it; then nothing to do', () => {
     expect(take()).toBe(EXIT_MOVED);
     fs.unlinkSync(onShelf(m3));
@@ -1338,6 +1425,15 @@ describe("zoxide's paths follow the move", () => {
       `remove -- ${from}/cli/src`,
       `remove -- ${from}/gone`,
     ]);
+  });
+
+  it('a link left at the old place is not the old place: the paths move', () => {
+    const from = path.join(dir, 'old');
+    const to = path.join(dir, 'new');
+    fs.mkdirSync(to);
+    fs.symlinkSync('new', from);
+    fs.writeFileSync(path.join(dir, 'list'), `  10.0 ${from}\n`);
+    expect(run(zoxideScript(from, to, dir)).out).toBe('1 0');
   });
 
   it('skips a machine without zoxide, without the new place, or that keeps its copy in the old place', () => {

@@ -131,6 +131,7 @@ export function commandFor(state: MoveState, items: MoveItem[], home: string): s
   const { folder, group } = state.command;
   if (folder !== undefined) words.push(shellQuote(tilde(folder, home)));
   if (group !== undefined) words.push('--in', shellQuote(group));
+  if (state.command.leaveLink) words.push('--leave-link');
   return `vdx ${state.verb} ${words.join(' ')}`;
 }
 
@@ -409,26 +410,47 @@ class Carry {
       }
       log(`✓ ${mv.name}: ${this.place(mv.from)} → ${this.place(mv.to)} on ${mv.mvOn.join(', ')}`);
     }
+    // Once every machine's mv is through: what goes back needs its old place free.
+    if (mv.left) {
+      const { path: at, target } = mv.left;
+      this.link(mv, i, mv.left, mv.mvOn, [], false, (label) => {
+        const there = shellQuote(onMachine(at, home, state.homes[label] ?? null));
+        return `on every machine: ln -s ${shellQuote(target)} ${there}`;
+      });
+    }
     // vdx take: the link on the shelf, on every machine that has the shelf — the project is in place either way.
     const link = mv.shelf?.link;
     if (link) {
       delete mv.undo;
       this.save();
-      const ok = [...mv.linkedOn];
-      for (const label of mv.linkOn) {
-        const ran = this.on(label, linkScript(id, i, link, mv.shelf?.dropClone === true, home));
-        if (ran && ran.status === 0) ok.push(label);
-        else {
-          state.failed = true;
-          log(
-            `✗ ${mv.name}: no link ${this.place(link.path)} on ${label}${outcome(ran)} — vdx take ${shellQuote(mv.to)} makes it`,
-          );
-        }
-      }
-      const inOrder = state.machines.map((m) => m.label).filter((l) => ok.includes(l));
-      if (ok.length) log(`✓ ${mv.name}: link ${this.place(link.path)} → ${link.target} on ${inOrder.join(', ')}`);
+      const makes = () => `vdx take ${shellQuote(mv.to)} makes it`;
+      this.link(mv, i, link, mv.linkOn, mv.linkedOn, mv.shelf?.dropClone === true, makes);
     }
     return true;
+  }
+
+  /** The link on each machine of `on`, said in one line with those that have it (`linked`); one that fails is named. */
+  private link(
+    mv: MoveItem,
+    i: number,
+    link: { path: string; target: string },
+    on: string[],
+    linked: string[],
+    dropClone: boolean,
+    remedy: (label: string) => string,
+  ): void {
+    const { state, deps } = this;
+    const ok = [...linked];
+    for (const label of on) {
+      const ran = this.on(label, linkScript(state.id, i, link, dropClone, deps.home));
+      if (ran && ran.status === 0) ok.push(label);
+      else {
+        state.failed = true;
+        deps.log(`✗ ${mv.name}: no link ${this.place(link.path)} on ${label}${outcome(ran)} — ${remedy(label)}`);
+      }
+    }
+    const inOrder = state.machines.map((m) => m.label).filter((l) => ok.includes(l));
+    if (ok.length) deps.log(`✓ ${mv.name}: link ${this.place(link.path)} → ${link.target} on ${inOrder.join(', ')}`);
   }
 
   /**

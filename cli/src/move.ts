@@ -493,6 +493,7 @@ export function runMove(
   input: {
     sources: string[];
     folder: string;
+    leaveLink?: boolean;
     dryRun: boolean;
     /** Lines for a project's plan (`vdx move` of a desk project: its link on the shelf). */
     notesFor?: (root: string, environment: Environment) => string[];
@@ -526,9 +527,35 @@ export function runMove(
     return EXIT_USAGE;
   }
   return carryOut(
-    { verb: 'move', command: { folder }, moves, environment, dryRun: input.dryRun, into: `${tilde(folder, home)}/` },
+    {
+      verb: 'move',
+      command: { folder, ...(input.leaveLink ? { leaveLink: true } : {}) },
+      moves,
+      environment,
+      dryRun: input.dryRun,
+      into: `${tilde(folder, home)}/`,
+    },
     deps,
   );
+}
+
+/**
+ * `--leave-link`: the link a project leaves at its old place, one text for every machine — Syncthing would keep two
+ * versions of links that differ. Under the home it is relative: the homes may be named differently. Null — nothing to
+ * leave: the project stays, goes for good, or its link on the shelf takes that very place. A string — why it cannot be
+ * one text.
+ */
+function leftLink(
+  mv: Planned,
+  homes: (string | null)[],
+  home: string,
+): { path: string; target: string } | string | null {
+  if (mv.stay || mv.drop || mv.shelf?.link?.path === mv.from) return null;
+  if (!within(mv.to, home)) return { path: mv.from, target: mv.to };
+  if (within(mv.from, home)) return { path: mv.from, target: path.relative(path.dirname(mv.from), mv.to) };
+  if (homes.some((h) => h !== null && h !== home))
+    return `${mv.name}: --leave-link — the link at ${mv.from} would lead under a home named differently on each machine`;
+  return { path: mv.from, target: mv.to };
 }
 
 /** A probe of a machine, or null — it does not answer. */
@@ -671,6 +698,13 @@ export function carryOut(
   }
   const affected = (i: number) => new Set(plans[i]!.chosen.flatMap((c) => c.machines));
   const mvOn = (i: number) => plans[i]!.chosen.flatMap((c) => c.mvOn);
+  const left = moves.map((mv, i) => {
+    const homes = mvOn(i).map((m) => probes.get(m)!.home);
+    const link = input.command.leaveLink ? leftLink(mv, homes, home) : null;
+    if (typeof link !== 'string') return link;
+    refusals.push(link);
+    return null;
+  });
 
   const sessions: MoveSession[] = [];
   const lines: string[][] = moves.map(() => []);
@@ -779,6 +813,12 @@ export function carryOut(
     log(`    folder on: ${on.length ? on.join(', ') : '—'}`);
     if (!mv.stay) log(`    Syncthing: ${describeSyncthing(plan, i, probes, mv.drop === true)}`);
     for (const l of describeShelf(mv, i, machines, probes, home)) log(`    ${l}`);
+    if (left[i])
+      log(
+        `    old place: a link stays — ${tilde(left[i].path, home)} → ${left[i].target}, on ${mvOn(i)
+          .map((m) => m.label)
+          .join(', ')}; vdx does not remove it later`,
+      );
     for (const n of mv.notes ?? []) log(`    ${n}`);
     if (plan.pause.size)
       log(
@@ -911,6 +951,7 @@ export function carryOut(
       unlinkOn: unlink ? labels(machines.filter((m) => probes.get(m)!.destLink.get(i) === unlink.target)) : [],
       linkOn: labels(shelves.filter((m) => !linked.includes(m))),
       linkedOn: labels(linked),
+      ...(left[i] ? { left: left[i] } : {}),
       after: staysBehind(mv, i, plan, mvOn(i), here, probes, home),
     };
   });

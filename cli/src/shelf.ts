@@ -291,7 +291,10 @@ export function badGroup(group: string): boolean {
   return group.trim() === '' || path.isAbsolute(group) || group.split('/').includes('..');
 }
 
-export function runTake(input: { sources: string[]; group?: string; dryRun: boolean }, deps: MoveDeps): number {
+export function runTake(
+  input: { sources: string[]; group?: string; leaveLink?: boolean; dryRun: boolean },
+  deps: MoveDeps,
+): number {
   const { log, home } = deps;
   const environment = loadProfile('take', deps);
   if (!environment) return EXIT_USAGE;
@@ -378,7 +381,10 @@ export function runTake(input: { sources: string[]; group?: string; dryRun: bool
   return carryOut(
     {
       verb: 'take',
-      command: input.group === undefined ? {} : { group: input.group },
+      command: {
+        ...(input.group === undefined ? {} : { group: input.group }),
+        ...(input.leaveLink ? { leaveLink: true } : {}),
+      },
       moves,
       environment,
       dryRun: input.dryRun,

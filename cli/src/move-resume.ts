@@ -82,12 +82,14 @@ function goOn(state: MoveState, deps: MoveDeps): number {
   if (!rest.length || state.failed) return EXIT_MOVED;
   const sources = rest.map((mv) => mv.from);
   deps.log(`→ the projects it had not begun: ${commandFor(state, rest, deps.home)}`);
-  if (state.verb === 'take') return runTake({ sources, group: state.command.group, dryRun: false }, deps);
+  const { group, leaveLink } = state.command;
+  if (state.verb === 'take') return runTake({ sources, group, leaveLink, dryRun: false }, deps);
   if (state.verb === 'shelve') return runShelve({ sources, dryRun: false }, deps);
   return runMove(
     {
       sources,
       folder: state.command.folder!,
+      leaveLink,
       dryRun: false,
       notesFor: (root, environment) => deskLinkNotes(root, environment, deps),
     },

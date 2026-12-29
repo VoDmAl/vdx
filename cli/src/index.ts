@@ -88,9 +88,9 @@ const USAGE = `Usage:
   vdx doctor  [project_path] [--check | --fix] [--format=ansi|markdown|json] [--json]          (default: cwd)
   vdx ai[@host] [project_path] [--new | --conversation <id>] [--focused [<topic>] [--beside] | --intercom | --hq] [--restart] [--detach] [--dry-run]   (default: cwd; @host: over ssh, in tmux there)
   vdx clone   <url> [--take] [--in <group>] [--link <group>] [--dry-run]   (a new clone onto the shelf, or the one already there)
-  vdx move    <project_path>... <folder> [--dry-run]       (on every machine of the profile, with its Claude Code memory and conversations)
+  vdx move    <project_path>... <folder> [--leave-link] [--dry-run]   (on every machine of the profile, with its Claude Code memory and conversations)
   vdx take    --resume [--dry-run]                          (goes on with a move, take or shelve that was interrupted)
-  vdx take    <project_path>... [--in <group>] [--dry-run]  (onto the desk, move.desk; a link stays on the shelf, move.shelf)
+  vdx take    <project_path>... [--in <group>] [--leave-link] [--dry-run]  (onto the desk, move.desk; a link stays on the shelf, move.shelf)
   vdx shelve  <project_path>... [--dry-run]                 (back onto the shelf, where its link is)
   vdx plugins [project_path]... [--all] [--sessions <n>] [--json]   (what plugins, MCP servers and skills cost at a start, and their calls)
   vdx <command> --help                   what the command does; an unknown option is refused (exit 2)
@@ -580,7 +580,7 @@ Syncthing folders of this machine paused (0.85). Reads only, unless --fix. Exit 
     positionals: 1,
   },
   move: {
-    usage: 'vdx move <project_path>... <folder> [--dry-run] | vdx move --resume [--dry-run]',
+    usage: 'vdx move <project_path>... <folder> [--leave-link] [--dry-run] | vdx move --resume [--dry-run]',
     help: `Moves the projects into <folder> (made if missing; a project keeps its own name) on
 this machine and on every other machine of your profile (session.machines) that has
 them, and takes along what Claude Code keeps by the folder's path: the memory path
@@ -658,6 +658,13 @@ the projects it had not begun go through the command anew, checks and questions 
 then another move of these machines is refused. Its state and log are in
 ~/.local/state/vdx/moves/.
 
+  --leave-link  leave a link at the old place to the new one (0.89), for what still calls the
+                project by its old path — hooks, a tool's own files, a shell's history. The
+                same link on every machine whose copy moved, made right after the last mv and
+                before the folders are resumed: one made later, on one machine, goes with the
+                other's deletion of the old place. zoxide's paths move all the same. vdx does
+                not remove the link, nor turn it when the project moves again; without the
+                key the old place is left empty
   --resume      go on with the interrupted move, take or shelve of this machine — the three
                 verbs take it alike; no project is named. With --dry-run: say what stands where
   --dry-run     print the plan — what moves where, the Syncthing case and pauses, peers, copies,
@@ -667,7 +674,7 @@ Exit codes: 0 moved; 2 usage or profile error; 3 refused by a check, nothing mov
 4 a step failed — the project whose mv failed is back in its old place on every machine, or
 named as half-way with its folders paused; or Syncthing did not settle after the pause, and the steps left, or what is not yet carried, are named.
 `,
-    bools: ['dry-run', 'resume'],
+    bools: ['leave-link', 'dry-run', 'resume'],
     positionals: 64,
   },
   clone: {
@@ -707,7 +714,7 @@ nothing cloned; 4 git failed (nothing is left of the clone), or a link was not m
     positionals: 1,
   },
   take: {
-    usage: 'vdx take <project_path>... [--in <group>] [--dry-run] | vdx take --resume [--dry-run]',
+    usage: 'vdx take <project_path>... [--in <group>] [--leave-link] [--dry-run] | vdx take --resume [--dry-run]',
     help: `Takes the projects onto the desk — move.desk in your profile, where projects at work
 live by name and in your groups — and leaves a link on the shelf (move.shelf, every clone
 by <host>/<path from the remote>), so the shelf knows every project of the desk that has
@@ -739,6 +746,8 @@ not come back is named and stays there. Not settled: the set stays, and vdx take
 project on the desk brings it back later.
 
   --in <group>  a group on the desk: GA, SPACE, limex-team/sparta; without it, the top
+  --leave-link  leave a link at the old place too, to the new one (0.89; vdx move --help) —
+                a project taken from the shelf has it there already
   --resume      go on with the interrupted move, take or shelve of this machine (vdx move --help)
   --dry-run     print the plan — the move, the link, the second clone; change nothing
 
@@ -747,7 +756,7 @@ Exit codes: 0 taken; 2 usage or profile error; 3 refused by a check, nothing mov
 with its folders paused (vdx move --help); a link that
 failed is named, and vdx take on the project's new place makes it.
 `,
-    bools: ['dry-run', 'resume'],
+    bools: ['leave-link', 'dry-run', 'resume'],
     values: ['in'],
     positionals: 64,
   },
@@ -1616,9 +1625,9 @@ function cmdCarryMove(id: string | undefined): never {
 /** `--resume` names no project: the move it goes on with knows them. */
 function resumeIfAsked(verb: string, opts: ParsedArgs): void {
   if (opts.flags.resume !== true) return;
-  if (opts.positionals.length || opts.flags['in'] !== undefined) {
+  if (opts.positionals.length || opts.flags['in'] !== undefined || opts.flags['leave-link'] === true) {
     process.stderr.write(
-      `vdx ${verb}: --resume goes on with the interrupted move, with the projects it has — name none\n`,
+      `vdx ${verb}: --resume goes on with the interrupted move, with the projects and keys it has — give none\n`,
     );
     process.exit(2);
   }
@@ -1694,7 +1703,10 @@ function cmdTake(opts: ParsedArgs): void {
     process.exit(2);
   }
   const group = typeof opts.flags['in'] === 'string' ? opts.flags['in'] : undefined;
-  process.exit(runTake({ sources: opts.positionals, group, dryRun: opts.flags['dry-run'] === true }, moveDeps()));
+  const leaveLink = opts.flags['leave-link'] === true;
+  process.exit(
+    runTake({ sources: opts.positionals, group, leaveLink, dryRun: opts.flags['dry-run'] === true }, moveDeps()),
+  );
 }
 
 function cmdShelve(opts: ParsedArgs): void {
@@ -1722,6 +1734,7 @@ function cmdMove(opts: ParsedArgs): void {
       {
         sources: opts.positionals.slice(0, -1),
         folder: opts.positionals[opts.positionals.length - 1]!,
+        leaveLink: opts.flags['leave-link'] === true,
         dryRun: opts.flags['dry-run'] === true,
         notesFor: (root, environment) => deskLinkNotes(root, environment, deps),
       },

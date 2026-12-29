@@ -404,14 +404,15 @@ export function describeStuck(stuck: Stuck[], root: string): string {
  * (nas-info `vdx-move-zoxide-paths`, the owner 2026-11-19: «vdx move не помешает научить ещё и в "z" находить и
  * менять пути»). zoxide 0.10 hides paths that are gone (`--all` shows them) and adds none that is not there, so
  * it runs after the machine's own `mv`. Prints `<moved> <dropped>` (a subfolder gone with the move is dropped), or
- * `skip <why>`: no zoxide, the new place not on this machine, the old one still there (a copy that stays).
+ * `skip <why>`: no zoxide, the new place not on this machine, the old one still there (a copy that stays; the link
+ * `--leave-link` leaves there is none).
  */
 export function zoxideScript(from: string, to: string, home: string): string {
   return [
     'command -v zoxide >/dev/null 2>&1 || { echo "skip no zoxide"; exit 0; }',
     `from=${remotePathWord(from, home)}; to=${remotePathWord(to, home)}`,
     '[ -d "$to" ] || { echo "skip not here"; exit 0; }',
-    '[ -e "$from" ] && { echo "skip the old place stays"; exit 0; }',
+    '[ -e "$from" ] && [ ! -L "$from" ] && { echo "skip the old place stays"; exit 0; }',
     'list=$(zoxide query --list --score --all 2>/dev/null)',
     'moved=0; dropped=0',
     'while IFS= read -r line; do',

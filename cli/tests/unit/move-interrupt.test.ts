@@ -343,6 +343,36 @@ describe('an interrupted move: --resume ends as the whole one does', () => {
     moved();
   });
 
+  // The links of --leave-link: killed before, between and after the two of the first project, --resume makes the rest,
+  // and the project it had not begun gets its own.
+  it.each(
+    killSteps([
+      [5, false],
+      [5, true],
+      [6, false],
+      [6, true],
+      [7, true],
+    ]),
+  )('--leave-link, killed at step %i of the pause and the move, made: %s', (n, made) => {
+    const { over } = killedAt(n, made, PAUSE);
+    const folder = path.join(here, 'AI Projects', 'GA');
+    const sources = [projDir(here), second(here)];
+    expect(() => runMove({ sources, folder, leaveLink: true, dryRun: false }, deps(over))).toThrow('killed');
+    processGone();
+    logs.length = 0;
+    expect(runResume({ dryRun: false }, deps()), said()).toBe(EXIT_MOVED);
+    for (const home of both())
+      for (const [p, name] of [
+        [projDir(home), 'proj'],
+        [second(home), 'second'],
+      ] as const) {
+        expect(fs.readlinkSync(p)).toBe(`GA/${name}`);
+        expect(fs.readFileSync(path.join(p, 'README.md'), 'utf8')).toBe('proj\n');
+        expect(pausedLog(home).trim().split('\n').at(-1)).toBe('AI Projects false');
+        expect(notes(home)).toEqual([]);
+      }
+  });
+
   it('a session in the old place where the mv has not run: --resume names it and does nothing', () => {
     const { over } = killedAt(4, false, PAUSE);
     expect(() => two(over)).toThrow('killed');
