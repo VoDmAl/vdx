@@ -86,7 +86,7 @@ const USAGE = `Usage:
   vdx publish <patch|minor|major> [--dry-run] [--force] [--no-push]
   vdx push    [project_path] [--dry-run]                     (default: cwd; through the branch's required checks)
   vdx doctor  [project_path] [--check | --fix] [--format=ansi|markdown|json] [--json]          (default: cwd)
-  vdx ai[@host] [project_path] [--new | --conversation <id>] [--focused [<topic>] | --intercom | --hq] [--restart] [--detach] [--dry-run]   (default: cwd; @host: over ssh, in tmux there)
+  vdx ai[@host] [project_path] [--new | --conversation <id>] [--focused [<topic>] [--beside] | --intercom | --hq] [--restart] [--detach] [--dry-run]   (default: cwd; @host: over ssh, in tmux there)
   vdx clone   <url> [--take] [--in <group>] [--link <group>] [--dry-run]   (a new clone onto the shelf, or the one already there)
   vdx move    <project_path>... <folder> [--dry-run]       (on every machine of the profile, with its Claude Code memory and conversations)
   vdx take    --resume [--dry-run]                          (goes on with a move, take or shelve that was interrupted)
@@ -166,6 +166,13 @@ of session only (0.67). Hand a person \`vdx ai\`, not \`<agent> --<flag>\`.
                 from its topic — the topic is what lists show and other agents
                 compare, so a few words of the subject; what to do goes here
                 (0.60). A start that goes on in a conversation does not send it
+  --beside      with --focused: start though focused sessions of the project are
+                at work. Before a new focused session, their topics are printed,
+                every machine's (0.89). With nobody to ask — no terminal, or
+                --no-input — nothing starts then, exit 4, and the line to run
+                carries this key: for work that is none of theirs. A finished
+                session, and a machine that does not answer, are named and stop
+                nothing
   --intercom    the project's intercom session: a new conversation in a tmux
                 session of its own (<name>-intercom), one per project and machine —
                 a running or starting one is attached to, never a second. The
@@ -783,7 +790,7 @@ place on every machine, or named as half-way with its folders paused (vdx move -
   },
   ai: {
     usage:
-      'vdx ai[@host] [project_path] [--new | --conversation <id> | --find <phrase>] [--focused [<topic>] [--prompt <text>] | --intercom | --hq] [--restart] [--detach] [-y | --yes | --no-input] [--dry-run | --list [--json]] | vdx ai --restore [--forget] [--dry-run] | vdx ai --tab',
+      'vdx ai[@host] [project_path] [--new | --conversation <id> | --find <phrase>] [--focused [<topic>] [--prompt <text>] [--beside] | --intercom | --hq] [--restart] [--detach] [-y | --yes | --no-input] [--dry-run | --list [--json]] | vdx ai --restore [--forget] [--dry-run] | vdx ai --tab',
     help: AI_HELP,
     // `--resume` asked to continue in 0.12; continuing is the default now.
     bools: [
@@ -808,6 +815,7 @@ place on every machine, or named as half-way with its folders paused (vdx move -
       'tab',
       'yes',
       'no-input',
+      'beside',
     ],
     values: ['conversation', 'model', 'waiting', 'find', 'prompt', 'attach'],
     optional: ['focused'],
@@ -1481,6 +1489,12 @@ function cmdAi(opts: ParsedArgs): void {
     );
     process.exit(2);
   }
+  if (opts.flags.beside === true && (opts.flags.focused === undefined || conversation !== undefined)) {
+    process.stderr.write(
+      'vdx ai: --beside starts a new focused session next to those at work: vdx ai --focused "<topic>" --beside\n',
+    );
+    process.exit(2);
+  }
   const find = typeof opts.flags.find === 'string' ? opts.flags.find : undefined;
   if (find !== undefined && !find.trim()) {
     process.stderr.write('vdx ai: --find takes a phrase to search for: --find "a piece of the screen"\n');
@@ -1523,6 +1537,7 @@ function cmdAi(opts: ParsedArgs): void {
     attach: typeof opts.flags.attach === 'string' ? opts.flags.attach : undefined,
     yes: opts.flags.yes === true,
     noInput: opts.flags['no-input'] === true,
+    beside: opts.flags.beside === true,
   };
   const deps = { ...defaultDeps(), version: readCliVersion() };
   // `ai@m3`: the same command on another machine. Its own label runs here.

@@ -114,6 +114,13 @@ Format: `docs/specs/environment-format.md` in the vdx repository.
   there is for the user's own word to close this session; one they started,
   joined from a terminal or wrote in (vdx 0.86+) stays even then — `--close`
   says so. In a session that is neither focused nor intercom it is refused.
+- **Exit 4 when you start such a session, with a list of focused sessions**
+  (vdx 0.89+): others of the project are at work, here or on another machine,
+  and nothing started. Read their topics — two sessions on one work write over
+  each other's edits. One of them has this work: send it there and start none.
+  None has: run the line vdx printed last, the same start with `--beside`. Do
+  not put `--beside` into a start before you have read the list, nor `--yes`
+  in its place.
 - **«Operation not permitted» on `~/Downloads` or an external volume, in a
   session that read them before:** most often an update of claude-code erased the
   file this session runs on, not lost rights. The plugin's hook (0.16.5+) checks

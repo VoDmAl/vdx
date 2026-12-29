@@ -118,6 +118,8 @@ import {
   readAnswer,
   readPicked,
   settledState,
+  stateIcon,
+  stateWord,
 } from './board.ts';
 import { fzfPick, type PickerAnswer, type PickerInput, rowsWidth } from './picker.ts';
 import { awaitReach, reach } from './reach.ts';
@@ -1348,6 +1350,11 @@ export interface AiOptions {
   yes?: boolean;
   /** `--no-input`: no question asked — as without a terminal; for agents (DL #29). */
   noInput?: boolean;
+  /**
+   * `--beside`, with `--focused`: start though focused sessions of the project are at work — whoever starts it has
+   * read their topics (vdx-ai-predictable DL #40). A key of its own, not `--yes`: that one answers every question.
+   */
+  beside?: boolean;
 }
 
 /** A question may be put: at a terminal, or with `--yes` (vdx answers it); never with `--no-input`. */
@@ -2451,6 +2458,7 @@ function remoteFlags(opts: AiOptions): string[] {
     opts.attach && `--attach ${shellQuote(opts.attach)}`,
     opts.yes && '--yes',
     opts.noInput && '--no-input',
+    opts.beside && '--beside',
   ].filter((f): f is string => Boolean(f));
 }
 
@@ -5782,16 +5790,141 @@ export function sharedTopicWords(asked: string, running: string): string[] {
 const FOCUSED_TOPIC_ROOM = 60;
 
 /** A focused session of the project running now, on this machine or another. */
-interface FocusedRunning {
-  machine: string;
-  session: string;
-  pid: number;
-  topic: string | null;
-  conversation: string | null;
-  /** This machine's: its pane. */
+interface FocusedRunning extends AgentFact {
+  /** This machine's, in tmux: its pane. */
   pane?: AgentPane;
   /** The topic's words the asked one shares. */
   shared: string[];
+  /** The agent that starts the new one: it knows its own work. */
+  starter: boolean;
+  /** Nobody typed in it since /clear, and not for being just started: no work there to meet. */
+  vacant: boolean;
+}
+
+/** The focused sessions of the project running on every machine, and what of them could not be read, in words. */
+interface FocusedAround {
+  found: FocusedRunning[];
+  notes: string[];
+}
+
+/**
+ * Every focused session of the project that runs now, here and on the profile's machines, whoever starts the new one
+ * (vdx-ai-predictable DL #40). A machine that does not answer, and what one could not read, is a note: a session not
+ * seen is not a session that does not run.
+ */
+function focusedAround(input: {
+  plan: LaunchPlan;
+  deps: AiDeps;
+  /** The person's agents here: not the intercom session's, nor the HQ session's. */
+  running: AgentPane[];
+  /** Every agent of the project in tmux here. */
+  agentsHere: AgentPane[];
+  procs: ProcInfo[];
+  wrapSkills: readonly string[];
+  modeOf: ModeOf;
+  /** What this machine's own list could not read. */
+  notRead: string[];
+  start: StartMark;
+}): FocusedAround {
+  const { plan, deps, procs, wrapSkills, modeOf } = input;
+  const now = Date.now();
+  const [, fromSession, fromPane, fromMachine] = input.start.from?.match(/^(\S.*) (%\d+) (\S+)$/) ?? [];
+  const isStarter = (f: AgentFact, pane?: AgentPane) =>
+    fromMachine !== undefined &&
+    sameMachine(f.machine, fromMachine) &&
+    (pane ? pane.pane.paneId === fromPane : f.session === fromSession);
+  const row = (f: AgentFact, startedAt: number | null, pane?: AgentPane): FocusedRunning => ({
+    ...f,
+    ...(pane ? { pane } : {}),
+    shared: [],
+    starter: isStarter(f, pane),
+    vacant: agentState(f) === 'empty' && !(startedAt !== null && now - startedAt < FRESH_AGENT_MS),
+  });
+  const mine = input.running.filter((a) => modeOf.focused(a.proc.pid));
+  const ids = new Set(
+    conversationFiles({ env: deps.env, home: deps.home, projectRoot: plan.projectRoot }).map((f) =>
+      path.basename(f.file, '.jsonl'),
+    ),
+  );
+  const found = [
+    ...agentFacts(mine, plan, deps, procs, wrapSkills, modeOf).map((f, i) =>
+      row(f, liveStartedAt(deps.env, deps.home, f.pid), mine[i]),
+    ),
+    ...paneless(input.agentsHere, plan, deps, procs, ids, wrapSkills, modeOf)
+      .filter((f) => f.focused)
+      .map((f) => row(f, liveStartedAt(deps.env, deps.home, f.pid))),
+  ];
+  const notes = [...input.notRead];
+  for (const m of plan.machines) {
+    if (sameMachine(m, plan.host)) continue;
+    const reach = askMachine(m, deps, plan.projectRoot);
+    if (!reach) {
+      notes.push(`${m} does not answer over ssh: a focused session of ${plan.project} there would not be seen here`);
+      continue;
+    }
+    if (!reach.report) {
+      const live = reach.sessions.filter((l) => runsInProject(l, reach.home, plan.projectRoot, deps.home));
+      if (live.length)
+        notes.push(
+          `${m} runs ${live.length} session(s) of ${plan.project}, on what is not known: its vdx sends no report`,
+        );
+      continue;
+    }
+    // When it started, a report does not say: the last change of its state stands for it.
+    for (const f of reach.report.agents) if (f.focused) found.push(row({ ...f, machine: m }, f.activeAt));
+    for (const n of reach.report.notRead ?? []) notes.push(`${m}: ${n}`);
+  }
+  return { found, notes };
+}
+
+/** A topic is cut to this where it is read to judge whether the work is the same: a step's names a whole sentence. */
+const JUDGED_TOPIC_ROOM = 200;
+
+/**
+ * The topics of the focused sessions at work, said before a new one starts (vdx-ai-predictable DL #40). At a terminal a
+ * note: the person sees the sessions, and those on a topic like theirs were a question already. With nobody to ask, a
+ * stop: false, nothing starts until the same line comes back with `--beside`. On any topic, not only one that shares
+ * words: the two of 30.11 that wrote over each other's edits shared none. One whose work is done, and a machine that is
+ * silent, are said and stop nothing.
+ */
+function besideFocused(input: {
+  around: FocusedAround;
+  plan: LaunchPlan;
+  deps: AiDeps;
+  topic: string;
+  /** Rows the person has just been asked about. */
+  shown: readonly Shown[];
+  opts: AiOptions;
+  /** The same start with `--beside`. */
+  line: string;
+}): boolean {
+  const { plan, deps, topic, opts } = input;
+  const rows = input.around.found.filter(
+    (f) => !f.starter && !f.vacant && !input.shown.some((s) => sameMachine(s.machine, f.machine) && s.pid === f.pid),
+  );
+  const now = new Date();
+  if (rows.length) {
+    deps.log(`⚠ focused sessions of ${plan.project} running now:`);
+    for (const f of rows) {
+      const about = f.topic ? `«${clip(f.topic, JUDGED_TOPIC_ROOM)}»` : '(no topic yet)';
+      const title = f.title && f.title !== f.topic ? ` — ${clip(f.title, FOCUSED_TOPIC_ROOM)}` : '';
+      const shared = f.topic ? sharedTopicWords(topic, f.topic) : [];
+      deps.log(
+        `  ${agentLabel(f, {})}  ${stateIcon(f, now)} ${stateWord(f, now)}  🎯 ${about}${title}` +
+          (shared.length ? `   alike: ${shared.join(', ')}` : ''),
+      );
+    }
+  }
+  for (const n of input.around.notes) deps.log(`note: ${n}`);
+  if (!rows.some((f) => agentState(f) !== 'finished') || asks(deps) || opts.beside) return true;
+  const work = topic ? `«${clip(topic, JUDGED_TOPIC_ROOM)}»` : 'the new session';
+  deps.log(
+    `${opts.dryRun ? 'the start stops here' : '✗ nothing started'}: two sessions on one work write over each other's edits, ` +
+      `and nobody is here to ask whether ${work} is the work of one above`,
+  );
+  deps.log('  it is — it goes on there: write to that session, start none');
+  deps.log(`  it is not — the same start with --beside: ${input.line}`);
+  return opts.dryRun;
 }
 
 /**
@@ -5804,9 +5937,7 @@ interface FocusedRunning {
 function chooseFocused(input: {
   plan: LaunchPlan;
   deps: AiDeps;
-  running: AgentPane[];
-  focusedOf: (pid: number) => boolean;
-  conversationOf: (a: AgentPane) => string | null;
+  around: FocusedAround;
   topic: string;
   ask: boolean;
   dryRun: boolean;
@@ -5817,33 +5948,14 @@ function chooseFocused(input: {
   | { kind: 'new'; topic?: string; asked?: boolean; shown?: Shown[] }
   | null {
   const { plan, deps, topic } = input;
-  const found: FocusedRunning[] = input.running
-    .filter((a) => input.focusedOf(a.proc.pid))
-    .map((a) => ({
-      machine: plan.host,
-      session: a.pane.session,
-      pid: a.proc.pid,
-      topic: paneTopic(deps.tmux, a.pane.paneId),
-      conversation: input.conversationOf(a),
-      pane: a,
-      shared: [],
-    }));
-  // The other machines only when somebody sees the rows: a plain focused start asks nobody over ssh.
-  if (input.ask || input.dryRun)
-    for (const m of plan.machines)
-      if (!sameMachine(m, plan.host))
-        for (const f of askMachine(m, deps, plan.projectRoot)?.report?.agents ?? [])
-          if (f.focused && f.session)
-            found.push({
-              machine: m,
-              session: f.session,
-              pid: f.pid,
-              topic: f.topic,
-              conversation: f.conversation,
-              shared: [],
-            });
+  // One outside tmux has no terminal to attach to.
+  const found = input.around.found.filter((f) => f.session !== null && (f.pane || !sameMachine(f.machine, plan.host)));
   for (const f of found) f.shared = topic && f.topic ? sharedTopicWords(topic, f.topic) : [];
-  const exact = topic ? found.find((f) => !f.pane && f.topic && normalizeTopic(f.topic) === topic) : undefined;
+  // With nobody to see where it goes, a start named for this machine does not move to another.
+  const exact =
+    topic && (input.ask || input.dryRun)
+      ? found.find((f) => !f.pane && f.topic && normalizeTopic(f.topic) === topic)
+      : undefined;
   if (exact && exact.conversation) return { kind: 'there', at: exact };
   const rows = topic
     ? found.filter((f) => f.shared.length > 0).sort((a, b) => b.shared.length - a.shared.length)
@@ -5974,7 +6086,7 @@ function listTopic(choice: ConversationChoice | null): Topic | null {
  */
 function changeTopic(opts: AiOptions, plan: LaunchPlan, deps: AiDeps, selfPid: number): number | null {
   const topic = opts.topic;
-  if (!topic || opts.fresh || opts.restart || opts.detach || opts.conversation) return null;
+  if (!topic || opts.fresh || opts.restart || opts.detach || opts.conversation || opts.beside) return null;
   const procs = deps.processes();
   const own = findOwnAgent(procs, selfPid, plan.command);
   if (!own) return null;
@@ -6387,6 +6499,7 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
         : `not the ${plan.hq ? 'HQ' : 'intercom'} session`,
   }));
   const focusedOf = deps.agentFocused ?? processFocused;
+  const wrapSkills = environment.session?.wrap_skills ?? [];
   const conversationOf = (a: AgentPane) => liveConversationId(deps.env, deps.home, a.proc.pid);
   // Which running agent the start is about. A new conversation, or one no agent here is in, starts
   // next to them; --restart replaces one. An agent whose conversation vdx cannot read may be in the
@@ -6407,12 +6520,21 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
   // Not one on that very topic: the focused sessions running alike — or all, with no topic — are rows
   // of a question, and Enter starts a new one (DL #29, Sidetrack #19).
   else if (plan.focused && !opts.conversation && !opts.restart && multiplexer === 'tmux' && isClaude(plan.command)) {
-    const chosen = chooseFocused({
+    const around = focusedAround({
       plan,
       deps,
       running,
-      focusedOf,
-      conversationOf,
+      agentsHere,
+      procs,
+      wrapSkills,
+      modeOf: { focused: focusedOf, mail: mailOf, hq: hqAgent },
+      notRead: listNotRead(prepared, looksInTmux, deps),
+      start,
+    });
+    const chosen = chooseFocused({
+      plan,
+      deps,
+      around,
       topic: topicAsked,
       ask: asks(deps) && !opts.dryRun,
       dryRun: opts.dryRun,
@@ -6443,6 +6565,18 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
       topicAnswered = true;
       opts = { ...opts, topic: chosen.topic };
       plan = { ...plan, opening: firstOf(chosen.topic) };
+    }
+    if (chosen.kind === 'new') {
+      const goesOn = besideFocused({
+        around,
+        plan,
+        deps,
+        topic: normalizeTopic(opts.topic ?? ''),
+        shown: shownInList,
+        opts,
+        line: [vdxAiHere, shellQuote(projectRoot), ...remoteFlags({ ...opts, dryRun: false, beside: true })].join(' '),
+      });
+      if (!goesOn) return EXIT_LAUNCH_FAILED;
     }
   }
   const unreadable = opts.conversation && !inConversation ? running.find((a) => conversationOf(a) === null) : undefined;
@@ -6482,7 +6616,6 @@ export function runAi(opts: AiOptions, given: AiDeps, selfPid: number = process.
 
   // A plain start of Claude Code: one list of what runs on every machine and what can be
   // continued, unless the choice is plain (vdx-ai-predictable).
-  const wrapSkills = environment.session?.wrap_skills ?? [];
   const onBoard =
     opts.list === true ||
     opts.find !== undefined ||

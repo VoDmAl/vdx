@@ -170,6 +170,18 @@ describe('vdx ai --help and unknown options', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 20_000); // 4 starts of the CLI
 
+  it('--beside goes with a new focused session only', () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    for (const args of [
+      [CLI_ROOT, '--beside', '--dry-run'],
+      [CLI_ROOT, '--focused', '--conversation', id, '--beside', '--dry-run'],
+    ]) {
+      const r = vdxEnv(env(), 'ai', ...args);
+      expect([r.status, r.stdout], args.join(' ')).toEqual([2, '']);
+      expect(r.stderr).toContain('--beside starts a new focused session next to those at work');
+    }
+  }, 20_000); // 2 starts of the CLI
+
   it('--prompt goes with --focused only, and takes text', () => {
     for (const args of [
       [CLI_ROOT, '--prompt', 'do it', '--dry-run'],

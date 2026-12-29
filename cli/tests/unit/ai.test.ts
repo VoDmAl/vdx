@@ -69,6 +69,7 @@ import {
 } from '../../src/ai.ts';
 import type { ProjectHq } from '../../src/hq.ts';
 import {
+  projectDirName,
   type LiveSession,
   HQ_LINE_PREFIX,
   STARTED_BY_LINE_PREFIX,
@@ -4846,22 +4847,88 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
       expect(tmux.tryRun(['display-message', '-p', '-t', agent.pane.paneId, '#{@vdx_topic}'])?.trim()).toBe('step 12');
     });
 
-    it('nobody to ask, or --yes: no row is taken — a new one, as before', () => {
+    it('--yes: no row is taken — a new one, as before', () => {
       focusedIn('proj@testhost', ID.a, 'письма в ящике vdx');
       answers = ['1'];
-      expect(
-        runAi(
-          { ...opts, path: root, focused: true, topic: 'письмо echelon', detach: true },
-          { ...deps(), interactive: false },
-        ),
-      ).toBe(EXIT_OK);
-      expect(answers).toEqual(['1']);
-      expect(tmux.hasSession('proj@testhost-2')).toBe(true);
-      logs = [];
       expect(runAi({ ...opts, path: root, focused: true, topic: 'письма echelon', yes: true }, deps())).toBe(EXIT_OK);
       expect(answers).toEqual(['1']);
       expect(text()).toContain('Which one? [Enter: n]: Enter (--yes)');
-      expect(tmux.hasSession('proj@testhost-3')).toBe(true);
+      expect(tmux.hasSession('proj@testhost-2')).toBe(true);
+    });
+
+    // An HQ, 2026-11-30: `--focused … --detach` started a second session on the work of a live one. The topics had no
+    // word in common, both edited one file, and a commit of one took the other's unfinished edits (Sidetrack #28).
+    describe('focused sessions at work are named before a new one starts, and with nobody to ask nothing starts', () => {
+      const agentless = 9_999_991;
+      const unattended = (over: Partial<AiDeps> = {}): AiDeps => ({ ...deps(), interactive: false, ...over });
+      const step = { ...opts, focused: true, topic: "check.py isn't fast", prompt: 'make it faster' };
+
+      it('a live one on any topic: exit 4, its topic, and the same line with --beside; with it, started after the topics', () => {
+        focusedIn('proj@testhost', ID.a, 'Тесты быстрее минуты');
+        expect(runAi({ ...step, path: root }, unattended(), agentless)).toBe(EXIT_LAUNCH_FAILED);
+        expect(text()).toMatch(
+          /⚠ focused sessions of proj running now:\n {2}proj@testhost {2}💤 idle {2}🎯 «Тесты быстрее минуты»/,
+        );
+        expect(text()).toContain('✗ nothing started: two sessions on one work');
+        expect(text()).toContain(
+          `the same start with --beside: vdx ai ${shellQuote(root)} --focused ${shellQuote(step.topic)} ` +
+            `--prompt 'make it faster' --detach --beside`,
+        );
+        expect(tmux.hasSession('proj@testhost-2')).toBe(false);
+
+        logs = [];
+        expect(runAi({ ...step, path: root, beside: true }, unattended(), agentless)).toBe(EXIT_OK);
+        expect(tmux.hasSession('proj@testhost-2')).toBe(true);
+        expect(text().indexOf('«Тесты быстрее минуты»')).toBeGreaterThan(-1);
+        expect(text().indexOf('«Тесты быстрее минуты»')).toBeLessThan(text().indexOf('▶ proj@testhost-2'));
+      });
+
+      it('--no-input at a terminal stops the same; a terminal is told, and goes on', () => {
+        focusedIn('proj@testhost', ID.a, 'Тесты быстрее минуты');
+        expect(runAi({ ...step, path: root, noInput: true }, deps(), agentless)).toBe(EXIT_LAUNCH_FAILED);
+        expect(tmux.hasSession('proj@testhost-2')).toBe(false);
+        logs = [];
+        expect(runAi({ ...step, path: root }, deps(), agentless)).toBe(EXIT_OK);
+        expect(text()).toContain('«Тесты быстрее минуты»');
+        expect(tmux.hasSession('proj@testhost-2')).toBe(true);
+      });
+
+      it('--dry-run says that the start would stop, and shows the plan', () => {
+        focusedIn('proj@testhost', ID.a, 'Тесты быстрее минуты');
+        expect(runAi({ ...step, path: root, dryRun: true }, unattended(), agentless)).toBe(EXIT_OK);
+        expect(text()).toContain('the start stops here: two sessions on one work');
+        expect(text()).toContain('--detach --beside');
+        expect(text()).toContain("topic:    «check.py isn't fast»");
+      });
+
+      it('one that is finished is named and stops nothing; an empty one is the place for the new one', () => {
+        const done = agentIn('proj@testhost', ID.a, [startedOn('testhost'), userLine('work'), skillLine('vdm:wrap')]);
+        fs.writeFileSync(path.join(base, `focused-${done.proc.pid}`), '');
+        tmux.run(['set-option', '-t', '=proj@testhost:', '@vdx_topic', 'step 1']);
+        expect(runAi({ ...step, path: root }, unattended(), agentless)).toBe(EXIT_OK);
+        expect(text()).toContain('✅ finished  🎯 «step 1»');
+        expect(tmux.hasSession('proj@testhost-2')).toBe(true);
+      });
+
+      it('one started a moment ago, with no word in it yet, is at work: two steps in a row', () => {
+        const first = agentIn('proj@testhost', ID.a, [startedOn('testhost')]);
+        fs.rmSync(path.join(cc(), 'projects', projectDirName(root), `${ID.a}.jsonl`));
+        fs.writeFileSync(path.join(base, `focused-${first.proc.pid}`), '');
+        tmux.run(['set-option', '-t', '=proj@testhost:', '@vdx_topic', 'step 1']);
+        const session = path.join(cc(), 'sessions', `${first.proc.pid}.json`);
+        const file = JSON.parse(fs.readFileSync(session, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(session, JSON.stringify({ ...file, startedAt: Date.now() }));
+        expect(runAi({ ...step, path: root }, unattended(), agentless)).toBe(EXIT_LAUNCH_FAILED);
+        expect(text()).toContain('🎯 «step 1»');
+      });
+
+      it('the session that starts the new one is not in its own way', () => {
+        const own = focusedIn('proj@testhost', ID.a, 'Тесты быстрее минуты');
+        const env = { ...deps().env, VDX_BY: 'agent', VDX_BY_SESSION: `proj@testhost ${own.pane.paneId} testhost` };
+        expect(runAi({ ...step, path: root }, unattended({ env }), agentless)).toBe(EXIT_OK);
+        expect(text()).not.toContain('Тесты быстрее минуты');
+        expect(tmux.hasSession('proj@testhost-2')).toBe(true);
+      });
     });
 
     // lft, 2026-11-17: the list showed the two focused sessions on m3, `n` was typed — and a question
@@ -4880,12 +4947,12 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
         by?: 'hq' | 'letter' | 'agent';
       };
       /** At a terminal here, m3 running `agents` in the project; the attach is only noted. */
-      const withM3 = (agents: There[]) => {
+      const withM3 = (agents: There[], label = 'm3') => {
         const env = path.join(base, 'env-m3.yaml');
         fs.writeFileSync(
           env,
           `agent: {command: ${claude()}, args: [--base], resume_args: [--continue]}\n` +
-            'session: {multiplexer: tmux, name: "{project}@{host}", machines: [m3]}\n',
+            `session: {multiplexer: tmux, name: "{project}@{host}", machines: [${label}]}\n`,
         );
         const cwd = path.join(remoteHome, path.relative(base, root));
         const d = deps();
@@ -4904,7 +4971,7 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
                   status: 0,
                   stdout: JSON.stringify({
                     vdx: '0.58.0',
-                    machine: 'm3',
+                    machine: label,
                     home: remoteHome,
                     sessions: agents.map((a, i) => ({
                       pid: a.pid,
@@ -4914,7 +4981,7 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
                       cwd,
                     })),
                     agents: agents.map((a) => ({
-                      machine: 'm3',
+                      machine: label,
                       session: a.session,
                       pid: a.pid,
                       conversation: a.id,
@@ -4943,6 +5010,45 @@ describe.skipIf(!tmuxAvailable)('one list and empty sessions, Claude Code in tmu
       const ask = (d: AiDeps, questions: string[]): AiDeps => ({
         ...d,
         ask: (q) => (questions.push(q), answers.shift() ?? null),
+      });
+
+      it("with nobody to ask, the other machine's focused session stops the start too; a plain one there does not", () => {
+        const step = { ...opts, path: root, focused: true, topic: 'step 2' };
+        const there = withM3(
+          [
+            { pid: 20001, session: 'proj@mac2', id: ID.c, focused: true, topic: 'Нидерланды', title: 'Сверка цен' },
+            { pid: 20002, session: 'proj@mac2-2', id: ID.d, focused: false, title: 'Сезон скидок' },
+          ],
+          'mac2',
+        );
+        expect(runAi(step, { ...there, interactive: false }, NO_AGENT)).toBe(EXIT_LAUNCH_FAILED);
+        expect(text()).toContain('  proj@mac2  💤 idle  🎯 «Нидерланды» — Сверка цен');
+        expect(text()).not.toContain('Сезон скидок');
+        expect(tmux.hasSession('proj@testhost')).toBe(false);
+      });
+
+      it('a machine that does not answer, and what one could not read, are notes before the start', () => {
+        const step = { ...opts, path: root, focused: true, topic: 'step 2' };
+        const other = withM3([], 'mac2');
+        const silent = { ...other, interactive: false, ssh: () => ({ status: 255, stdout: '' }) };
+        expect(runAi(step, silent, NO_AGENT)).toBe(EXIT_OK);
+        const note = 'note: mac2 does not answer over ssh: a focused session of proj there would not be seen here';
+        expect(text()).toContain(note);
+        expect(text().indexOf(note)).toBeLessThan(text().indexOf('▶ proj@testhost'));
+        logs = [];
+        const partly: AiDeps = {
+          ...other,
+          interactive: false,
+          ssh: (args, capture) => {
+            const res = other.ssh(args, capture);
+            return {
+              ...res,
+              stdout: res.stdout.replace('"typed":', '"notRead":["tmux does not answer (x)"],"typed":'),
+            };
+          },
+        };
+        expect(runAi({ ...step, topic: 'step 3', beside: true }, partly, NO_AGENT)).toBe(EXIT_OK);
+        expect(text()).toContain('note: mac2: tmux does not answer (x)');
       });
 
       it('the focused list showed them, and n is the yes: a new one here, not asked again', () => {
@@ -6684,6 +6790,11 @@ describe('vdx ai@host', () => {
         '--focused',
         "release 0.41 — it's due",
       ]);
+    });
+
+    it('…and --beside: the start waits for it there', () => {
+      const o = { ...opts, focused: true, topic: 'step 2', detach: true, beside: true };
+      expect(run('0.14.0', o).args.slice(2)).toEqual(['--focused', 'step 2', '--detach', '--beside']);
     });
   });
 });

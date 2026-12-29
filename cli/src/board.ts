@@ -220,7 +220,7 @@ function byActivity(a: AgentFact, b: AgentFact): number {
   return (b.activeAt ?? 0) - (a.activeAt ?? 0);
 }
 
-function stateWord(a: AgentFact, now: Date): string {
+export function stateWord(a: AgentFact, now: Date): string {
   const s = agentState(a);
   if (s === 'draft') return `draft (${a.draft} chars)`;
   if (s === 'idle' && a.activeAt !== null) {
