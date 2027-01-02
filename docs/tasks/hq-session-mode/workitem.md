@@ -5,7 +5,7 @@ description: "Запускает отдельную сессию листа и �
 status: in-progress
 session-type: prd-work
 created: 2026-11-03
-last-updated: 2026-12-29
+last-updated: 2027-01-02
 relates-to: ["[[intercom-session-mode/workitem|intercom-session-mode]]", "[[focused-topic/workitem|focused-topic]]", "[[vdx-ai-predictable/workitem|vdx-ai-predictable]]"]
 ---
 
@@ -380,7 +380,7 @@ intercom, отметка «сделан»), хук пропускает сжат
 (wrap и хуки vdm), у vdx — строка профиля. Владелец 2026-11-21: «Пиши, конечно, их же задача, да?» — письмо
 `ai-dev-plugins/wrap-before-idle-compaction` (2026-11-21), их сессия intercom `vdm@m3-intercom` поднята.
 
-**Status:** open
+**Status:** resolved 2026-12-27 — не строим до первого случая потери (слово владельца, письмо ai-dev-plugins)
 
 ### #6. Два `--settings` в одном старте: действует последний — плагины по классу проектов столкнутся с `hq-idle-compaction`
 
@@ -607,12 +607,15 @@ step is done» — убрать; то же в комментарии `ai.ts` у 
       21.11–08.12, обе машины): ход листа на m3 — 21K роста контекста вместо 60K, доля листа — 13 % вместо 25 %, ходов
       «работа» в HQ — 1,7 в день вместо 6,4. Пик контекста не упал (t23b-program — 0,97M): его снимает только сжатие в
       простое. Порог отдачи: субагенту — работа больше ~50K роста, focused-сессии — больше ~100K или дольше хода
-- [ ] Sidetrack #5: итог ai-dev-plugins на `wrap-before-idle-compaction` — что сделали (коммит) или почему не нужно;
+- [x] Sidetrack #5: итог ai-dev-plugins на `wrap-before-idle-compaction` — что сделали (коммит) или почему не нужно;
       строка профиля vdx, если попросят — when: их письмо, срока нет; check: `/vdm:intercom check` — 2026-11-21 первый
       ответ (`wrap-before-idle-compaction-outcome`): взяли, их кристалл `wrap-before-compaction` (ready, основная сессия);
       третий ход — wrap после сжатия по части транскрипта до `compact_boundary`; сначала три проверки на живом харнессе.
       Их просьба — признак простоя в транскрипте: ответ `idle-compaction-marker` (граница `trigger: "auto"`, как у окна;
       отличает запись `system`/`informational` «Compacted while idle…» через 1–3 с; 17 таких в двух транскриптах m3)
+      — 2026-12-27 итог (`wrap-before-idle-compaction-outcome-2`): решение владельца — не строить до первого случая
+      потери (с 21.11: 38 сжатий в простое, потерянного решения не нашли); строка профиля не нужна. Владелец повторил
+      решение после сжатия в простое — письмо ai-dev-plugins
 - [x] Итог ai-dev-plugins на `git-guard-stop-other-repo`: хук Stop git-guard дважды назвал чужой строку коммита сета
       (`1795279812-84506`), подготовленную этой сессией в `vdx-rubric-vodmal` — он смотрит только в репозиторий папки
       сессии (2026-11-21) — when: их письмо, срока нет; check: `/vdm:intercom check` — 2026-11-28 ai-dev-plugins

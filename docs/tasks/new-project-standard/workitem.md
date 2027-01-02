@@ -5,7 +5,7 @@ description: "Снять стандарт с самых свежих репо и
 status: in-progress
 session-type: research
 created: 2026-11-27
-last-updated: 2026-12-04
+last-updated: 2027-01-02
 ---
 
 # Стандарт проекта: диагностика и создание нового проекта агентом
@@ -437,6 +437,29 @@ telegram.vorobyev.name — без изменений. Сессия intercom vdx.
 **Implication:** сет v1.23.0 (`fd473f8`). `vdx audit` читает сет, вшитый в CLI, — у evermind L3 появится с
 выпуском vdx, который его вшивает (кристалл `plugins-by-project-class`, Next actions).
 
+### #14 / 2027-01-02 / Оси класса `site` у сайта без Docker и Traefik: правим проверки, а не сайты
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** письма `vdx/vorobyev-name-site-predicates` и `vdx/site-standard-axes-vrbv` (2026-12-24); файлы сайтов
+на lft; черновик правки — `references/site-predicates-v1.29.0.patch` (к сету v1.28.0, `git apply --check` проходит);
+`VDX_OFFLINE=1 vdx audit --rubric` (0.89.0) до и после на одиннадцати каталогах. Сессия intercom vdx.
+**Context:** двум сайтам audit предлагал завести файлы и пакеты ради предиката.
+**Выбор:**
+1. `shared-infra-drift` — `applies_when: has_file misc/traefik-global`: описание оси это и говорит, а условия не было.
+   Переходить на Global Traefik сайт не обязан.
+2. `reproducibility` L1 — и `has_task: up`: L1 лестницы — «поднимается одной командой».
+3. `observability` L2 — и `laravel/framework`, `symfony/monolog-bundle` (monolog приходит с ними); L3 — и
+   `sentry/sentry-laravel`. `anywhere` не помог бы: он читает `composer.json`, а не lock.
+4. `secrets-config` L2 — у Symfony (`symfony/framework-bundle`) образец — `.env` при `.env.local` в `.gitignore`.
+5. `shared-infra` L1 — и `traefik.enable`: сайт на Grav за Traefik без `ports:` стоял на L0.
+6. `site-deploy` L3, подсказка — `invoke('rollback')`: `deploy:rollback` в Deployer 7 нет.
+7. `vdx init` не пишет `[tools] php`: из `>=8.2` он делает закрепление `8.2`, и mise собирает PHP из исходников.
+**Why:** сдвинулось только названное: vorobyev.name — `observability` L1 → L3; www.vrbv.us — `secrets-config` L1 → L2;
+www.t23b.org — `secrets-config` L1 → L3, `observability` L1 → L4; сайт на Grav — `shared-infra` L0 → L2; у пяти
+проектов без копии Traefik `shared-infra-drift` — `excluded`. Общий уровень ни у кого не изменился.
+**Implication:** Sidetrack #7. Сайтам отвечено: файлов ради этих осей не заводить.
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -526,6 +549,22 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
 Решить (основная сессия, правка сета — minor): свой класс `wordpress` или правка проверок класса `site`.
 Наклон сессии intercom — правка проверок (п. 1, 3): их форма полезна и не-WP сайтам, класс по стеку
 противоречит DL #4, п. 2 («сайт — класс, не стек»); п. 4 — отдельно, по слову владельца.
+
+**Status:** open
+
+### #7. Правка проверок `site` по письмам vorobyev.name и www.vrbv.us
+
+**Возникло в:** письма 2026-12-24, Decision Log #14
+**Описание:** сет minor: приложить `references/site-predicates-v1.29.0.patch` в `vdx-rubric-vodmal`, дальше — правила
+синхронизации из CLAUDE.md (тег, копия в CLI, `DEFAULT_BASELINE`, зеркало, тесты). В CLI — `collectTools`
+(`cli/src/init.ts:222`) без `php`; `node` из `engines` закрепляет так же («>=18» → «18») — решить заодно. Патча нет на два
+места:
+1. предикат `site-deploy` L3 — слово `rollback` где угодно: засчитывает и вызов несуществующей `deploy:rollback`, и
+   комментарий. Нужен вызов (`invoke('rollback')`, `dep rollback`), тест — на обеих формах;
+2. цель `dependency-hygiene` у `site` — L2 (`composer audit` в CI): по правилу DL #4 («лучшее у семьи») — да: один из сайтов
+   уже на L2, а «aligned» без этой проверки ничего не говорит о советах безопасности в lock. Но красный `composer
+   audit` остановит и выкладку, которая к совету не относится, — спросить владельца; рекомендация — поднять.
+Тем же выпуском — Sidetracks #4, #5 (`init`) и #6 (WordPress).
 
 **Status:** open
 
@@ -637,6 +676,12 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
       2026-11-30 (сессия intercom): infra-hq (`evermind-onto-site-standard-outcome`) передал шаг агенту
       evermind; тот поставил `kind = "site"` и спросил про `observability` под WordPress — ответ сетом v1.23.0
       (Decision Log #13). Агент www.t23b.org прислал баг `init` — Sidetrack #5; `init` там не запускали.
+      2026-12-24 — трое из четырёх сайтов infra-hq с `kind = "site"` (их письма штабу): vorobyev.org — все оси на цели,
+      www.vrbv.us и vorobyev.name — вопросы о проверках, Decision Log #14. У четвёртого, сайта на Grav, на lft
+      2027-01-02 `kind` в манифесте нет.
+- [ ] Sidetrack #7: сет minor по патчу, `init` без `[tools] php`, вызов `rollback`, вопрос владельцу о цели
+      `dependency-hygiene` L2; после выпуска — строка vorobyev.name (`vorobyev-name-site-predicates`) и www.vrbv.us
+      (`site-standard-axes-vrbv`) с версией
 - [x] ТЗ, § «Открыто»: что защищать у origin в gitolite (`branch-protection`
       сайта) — к выпуску 3. **Решено 2026-11-28** (Decision Log #7–#9); ТЗ, Р9. Брейншторм с владельцем 2026-11-28 (brainstorm + grill),
       факты: у 15 из 31 репо gitolite хук `github-mirror-organization` (`git push

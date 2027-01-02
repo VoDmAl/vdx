@@ -1,0 +1,69 @@
+--- a/vdx-rubric.yaml
++++ b/vdx-rubric.yaml
+@@ -345,6 +345,7 @@
+             - has_file: docker-compose.yml
+             - has_file: Dockerfile
+             - has_file: Makefile
++            - has_task: up
+       L2:
+         requires:
+           any_of:
+@@ -478,7 +479,13 @@
+             - has_file: .env.dev
+       L2:
+         requires:
+-          has_file: .env.example
++          any_of:
++            - has_file: .env.example
++            # Symfony: образец — закоммиченный .env, значения машины — в .env.local вне git.
++            - all_of:
++                - has_file: .env
++                - package_present: { name: symfony/framework-bundle, ecosystem: composer }
++                - file_contains: { path: .gitignore, pattern: "(^|\\n)/?\\.env\\.local" }
+       L3:
+         requires:
+           any_of:
+@@ -546,6 +553,9 @@
+         requires:
+           any_of:
+             - package_present: { name: monolog/monolog, ecosystem: composer }
++            # monolog приходит с фреймворком: в composer.json сайта его нет.
++            - package_present: { name: laravel/framework, ecosystem: composer }
++            - package_present: { name: symfony/monolog-bundle, ecosystem: composer }
+             - package_present: { name: winston, ecosystem: npm }
+             - package_present: { name: pino, ecosystem: npm }
+             - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
+@@ -557,6 +567,7 @@
+           any_of:
+             - package_present: { name: sentry/sentry,         ecosystem: composer, anywhere: true }
+             - package_present: { name: sentry/sentry-symfony, ecosystem: composer, anywhere: true }
++            - package_present: { name: sentry/sentry-laravel, ecosystem: composer, anywhere: true }
+             - package_present: { name: '@sentry/node',        ecosystem: npm,      anywhere: true }
+             - package_present: { name: '@sentry/browser',     ecosystem: npm,      anywhere: true }
+             - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
+@@ -638,7 +649,7 @@
+     levels:
+       L1:
+         requires:
+-          file_contains: { path: docker-compose.yml, pattern: "ports:" }
++          file_contains: { path: docker-compose.yml, pattern: "ports:|traefik\\.enable" }
+       L2:
+         requires:
+           any_of:
+@@ -672,6 +683,7 @@
+   - id: shared-infra-drift
+     class: supporting
+     description: "Подось shared-infra. Применимо только если shared-infra ≤ L3 (есть локальная копия)"
++    applies_when: { has_file: misc/traefik-global }
+     storage: level
+     default_target: L3
+     fact_sources: [misc/traefik-global/README.md, misc/traefik-global/start.sh]
+@@ -787,7 +799,7 @@
+       L3:
+         requires:
+           file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "rollback" }
+-        hint: "провал smoke-теста откатывает релиз (deploy:rollback) — deploy.php vorobyev.org"
++        hint: "провал smoke-теста откатывает релиз: invoke('rollback') (в Deployer 7 deploy:rollback нет) — deploy.php vorobyev.org"
+       L4:
+         requires:
+           gha_ship_needs_checks:
