@@ -729,8 +729,8 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
       2026-12-24 — трое из четырёх сайтов infra-hq с `kind = "site"` (их письма штабу): vorobyev.org — все оси на цели,
       www.vrbv.us и vorobyev.name — вопросы о проверках, Decision Log #14. У четвёртого, сайта на Grav, на lft
       2027-01-02 `kind` в манифесте нет.
-- [x] Sidetrack #7: сет minor по патчу, `init` без `[tools] php`, вызов `rollback` — 2027-01-02, сет v1.29.0
-      (Decision Log #14–#16)
+- [x] Sidetrack #7: сет minor по патчу, `init` без `[tools] php`, вызов `rollback` — 2027-01-02, сет v1.29.0 (`28a18a7`,
+      тег на GitHub), CLI — `00042aa` в `main` (Decision Log #14–#16); сайтам написано, что выйдет в 0.90.0
 - [ ] Sidetrack #7: цель `dependency-hygiene` у `site` — L2 (`composer audit` в CI) или прежняя L1 — when: слово владельца,
       вопрос в его списке у infra-hq, пересмотр ⏰ 2027-01-05; check: `/vdm:intercom check`. «Да» — сет minor и строка сайтам
 - [ ] После выпуска 0.90.0 — строка с версией: vorobyev.name (`vorobyev-name-site-predicates`), www.vrbv.us

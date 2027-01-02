@@ -85,7 +85,10 @@ Canonical owner-baseline живёт в отдельном репо:
    - patch (`v0.2.1` → `v0.2.2`): bugfix предиката, regex, threshold
    - minor (`v0.2.X` → `v0.3.0`): новая ось, новый flag, изменение weights
    - major: переименование/удаление осей, breaking change `schema_version`
-3. После тега — push на GitHub. Manifest-ссылки в проектах указывают на
+3. После тега — push на GitHub. Из сессии vdx git-guard его не пускает (только из
+   репозитория самой сессии): короткая сессия там делает один push и закрывается —
+   `vdx ai <vdx-rubric-vodmal> --focused 'push сета vX.Y.Z' --prompt '…' --detach
+   --no-input`. Manifest-ссылки в проектах указывают на
    конкретный тег: `baseline: github.com/VoDmAl/vdx-rubric-vodmal@v0.2.1`.
 4. Default baseline в `cli/src/init.ts` (константа `DEFAULT_BASELINE`)
    обновлять при выпуске нового тега — вместе с копией сета
