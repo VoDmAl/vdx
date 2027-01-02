@@ -86,7 +86,8 @@ acknowledged_drift = []              # axis_ids, дрейф осознанно �
   не идёт: `branch-protection` защищать нечего. Без `kind` — прежние цели.
 - `url` *(optional, vdx 0.75)* — адрес живого сайта; его читает
   `live_share_card` (GET главной и картинки, без записи). Без `url` такая проверка
-  — «не проверено», при `VDX_OFFLINE=1` — тоже.
+  — «не проверено», при `VDX_OFFLINE=1` — тоже. По тому же адресу `deploy_smokes_url`
+  узнаёт smoke-тест выкладки в файлах проекта, сайт он не спрашивает (vdx 0.90).
 - `primary_subpackage` *(optional)* — относительный путь до subpackage, в
   котором живёт основной manifest стека (`package.json`/`composer.json`/...).
   Для осей с `applies_to: [<stack>]` evaluator меняет `projectRoot` на эту
@@ -150,7 +151,11 @@ falsified коммит.
 1. **Bootstrap** (`vdx init`):
    определяет стек по `composer.json`/`package.json`/`go.mod`/etc., генерирует
    начальный `mise.toml` с шеллящими задачами поверх существующих
-   `composer scripts` / `npm scripts` / `Makefile`. Добавляет блок `[_.vdx]` и
+   `composer scripts` / `npm scripts` / `Makefile`. Команда — по файлу, где
+   задача определена, а не по стеку: `build` из `package.json` у PHP-сайта —
+   `npm run build` (vdx 0.90). В `[tools]` — только `node` и только когда
+   `engines.node` называет версию (`22`, `^22.11`), а не открытый диапазон;
+   `php` не пишет: mise собирает его из исходников. Добавляет блок `[_.vdx]` и
    секцию в `AGENTS.md`.
 2. **Discover-and-record** (нет манифеста, агент в проекте):
    vdx skill через Claude Code анализирует проект, находит native команды,

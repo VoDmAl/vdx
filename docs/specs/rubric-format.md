@@ -273,7 +273,7 @@ requires:
 | `config_value` | path, jsonpath, op | значение в JSON/YAML/TOML |
 | `tsc_flag` | name, equals? | флаг в `tsconfig.json` `compilerOptions` |
 | `phpstan_level_at_least` | n | level в `phpstan.neon` |
-| `tracked_file_contains` | pattern | regex в любом файле, который git отслеживает, вне `vendor/` и `node_modules/` (шаблоны в глубине темы CMS); вне git — нет (CLI 0.75) |
+| `tracked_file_contains` | pattern | regex в любом файле, который git отслеживает, вне `vendor/` и `node_modules/` (шаблоны в глубине темы CMS); вне git — нет (CLI 0.75). С CLI 0.90 — без `*.md`: заметка о теге — не тег |
 
 Класс проекта и путь к пользователям (CLI 0.75, сет v1.21.0;
 `docs/new-project-standard.md`, Р2, Р4, Р5, Р9):
@@ -283,7 +283,9 @@ requires:
 | `manifest_kind` | kind | манифест называет класс: `{ manifest_kind: site }` |
 | `deploy_not_by_hand` | — | `deploy.php` запускает workflow на push в main (`dep deploy`, и в шаге с `\|\| true`); иначе «нет» с причиной — выкладка руками выкатывает рабочее дерево |
 | `vercel_after_ci` | — | при `vercel.json` / `.vercel/project.json` — выкладку в Vercel делает workflow или git-выкладка выключена (`git.deploymentEnabled: false`); иначе «нет»: Vercel выкатывает каждый push |
-| `live_share_card` | check: `host` \| `image` | живая главная по `url` манифеста: `host` — `og:image` на хосте сайта, путь любой; `image` — 200 `image/png` 1200×630. Без `url` и при `VDX_OFFLINE=1` — «неизвестно» |
+| `deploy_calls_task` | task | `deploy.php` или workflow на push в main вызывает задачу Deployer: `invoke('rollback')`, вторым аргументом `fail`/`after`/`before`, `dep rollback` в шаге. Имя в комментарии, в сообщении и в другой задаче (`deploy:rollback`) — не вызов; «нет» с причиной (CLI 0.90, сет v1.29.0) |
+| `deploy_smokes_url` | — | выкладка спрашивает сайт по `url` манифеста и смотрит ответ: `curl -f`/`--fail` или `http_code` в `deploy.php` либо в workflow на push в main, адрес — сам или через имя рецепта (`set('public_url', …)`, `{{public_url}}`). Без `url` — «нет» с причиной (CLI 0.90, сет v1.29.0) |
+| `live_share_card` | check: `tags` \| `host` \| `image` | живая главная по `url` манифеста: `tags` — `og:image` с `og:image:width` и `og:image:height` (CLI 0.90); `host` — `og:image` на хосте сайта, путь любой; `image` — 200 `image/png` 1200×630. Без `url` и при `VDX_OFFLINE=1` — «неизвестно» |
 
 Ось `ci` — сигнал, по файлам GitHub Actions (schema 0.3). У других CI-систем
 (GitLab CI, CircleCI) — «неизвестно»; «нет» из GHA рядом с другой системой —

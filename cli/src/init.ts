@@ -1,12 +1,21 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Ctx, readJson, listAllTasks, autoDetectStack, findSubPackages, type SubPackage } from './facts.ts';
-import { at } from './narrow.ts';
+import {
+  Ctx,
+  readJson,
+  readToml,
+  taskSources,
+  autoDetectStack,
+  findSubPackages,
+  type SubPackage,
+  type TaskSource,
+} from './facts.ts';
+import { at, dict } from './narrow.ts';
 
 export const STANDARD_VERBS = ['up', 'down', 'build', 'test', 'check', 'fix'] as const;
 export type Verb = (typeof STANDARD_VERBS)[number];
 
-export const DEFAULT_BASELINE = 'github.com/VoDmAl/vdx-rubric-vodmal@v1.24.0';
+export const DEFAULT_BASELINE = 'github.com/VoDmAl/vdx-rubric-vodmal@v1.29.0';
 
 const VERB_ALIASES: Record<Verb, string[]> = {
   up: ['docker:up', 'docker-up', 'docker:up:detached', 'start', 'dev', 'serve'],
@@ -112,24 +121,71 @@ export interface InitPlan {
   warnings: string[];
 }
 
-function detectNodePackageManager(projectRoot: string): 'pnpm' | 'yarn' | 'npm' {
-  if (fs.existsSync(path.join(projectRoot, 'pnpm-lock.yaml'))) return 'pnpm';
-  if (fs.existsSync(path.join(projectRoot, 'yarn.lock'))) return 'yarn';
+/** By the lock file of the first of `dirs` that has one. */
+function detectNodePackageManager(...dirs: string[]): 'pnpm' | 'yarn' | 'npm' {
+  for (const dir of dirs) {
+    if (fs.existsSync(path.join(dir, 'pnpm-lock.yaml'))) return 'pnpm';
+    if (fs.existsSync(path.join(dir, 'yarn.lock'))) return 'yarn';
+    if (fs.existsSync(path.join(dir, 'package-lock.json'))) return 'npm';
+  }
   return 'npm';
 }
 
-function renderRunCommand(task: string, stack: string, projectRoot: string): string {
-  if (stack === 'php') return `composer ${task}`;
-  if (stack === 'node') {
-    const pm = detectNodePackageManager(projectRoot);
-    if (pm === 'yarn') return `yarn ${task}`;
-    return `${pm} run ${task}`;
-  }
-  return task;
+function npmCall(script: string, ...dirs: string[]): string {
+  const pm = detectNodePackageManager(...dirs);
+  return pm === 'yarn' ? `yarn ${script}` : `${pm} run ${script}`;
 }
 
-function renderRunCommandInSubpackage(task: string, subStack: string, subAbs: string, subRel: string): string {
-  return `cd ${subRel} && ${renderRunCommand(task, subStack, subAbs)}`;
+/** The command that calls `task` of the project at `root`, by the file that defines it. */
+function callOf(task: string, source: TaskSource, root: string): string {
+  switch (source) {
+    case 'composer':
+      return `composer ${task}`;
+    case 'npm':
+      return npmCall(task, root);
+    case 'server':
+      return `cd server && ${npmCall(task.slice('server:'.length), path.join(root, 'server'), root)}`;
+    case 'make':
+      return `make ${task}`;
+    case 'mise':
+      return `mise run ${task}`;
+  }
+}
+
+/** What a task of mise.toml runs; null when it is not plain commands (only `depends`, a file, another task). */
+function miseRun(ctx: Ctx, task: string): string | null {
+  const def = at(readToml(ctx, 'mise.toml'), 'tasks', task);
+  const run = dict(def)?.['run'] ?? def;
+  const commands = Array.isArray(run) ? (run as unknown[]) : [run];
+  return commands.length > 0 && commands.every((c): c is string => typeof c === 'string')
+    ? commands.join(' && ')
+    : null;
+}
+
+/** The stack's own runner first; mise.toml last: there the task may only wrap one of the others. */
+function sourceOrder(stack: string): TaskSource[] {
+  return stack === 'node'
+    ? ['npm', 'server', 'composer', 'make', 'mise']
+    : ['composer', 'npm', 'server', 'make', 'mise'];
+}
+
+/**
+ * The commands that call `task`, the chosen one first. A task of the root's mise.toml
+ * gives its own command: init writes that file over, and `mise run test` in the new
+ * `[tasks.test]` would call itself.
+ */
+function commandsOf(task: string, ctx: Ctx, overwritesMise: boolean): string[] {
+  const sources = taskSources(ctx).get(task) ?? [];
+  const ordered = sourceOrder(ctx.stack).filter((s) => sources.includes(s));
+  const out: string[] = [];
+  for (const s of ordered) {
+    if (s !== 'mise' || !overwritesMise) out.push(callOf(task, s, ctx.projectRoot));
+    else if (out.length === 0) {
+      const run = miseRun(ctx, task);
+      if (run !== null) out.push(run);
+    }
+  }
+  return out;
 }
 
 function pickPrefixGroup(prefixes: string[], tasks: Set<string>, verb: Verb): string | null {
@@ -219,19 +275,27 @@ export function selectVerbTask(verb: Verb, tasks: Set<string>): VerbMatch {
   return { task: null, reason: 'not-found', alternatives: [] };
 }
 
+/**
+ * `[tools]` of the new manifest. No php, whatever `require.php` says: mise builds it from
+ * source, and without bison and re2c every `mise run` fails at the install.
+ */
 function collectTools(ctx: Ctx): Record<string, string> {
-  const tools: Record<string, string> = {};
-  const php = at(readJson(ctx, 'composer.json'), 'require', 'php');
-  if (typeof php === 'string' && php) tools.php = stripVersionConstraint(php);
-  const node = at(readJson(ctx, 'package.json'), 'engines', 'node');
-  if (typeof node === 'string' && node) tools.node = stripVersionConstraint(node);
-  return tools;
+  const engines = at(readJson(ctx, 'package.json'), 'engines', 'node');
+  const node = typeof engines === 'string' ? nodePin(engines) : null;
+  return node ? { node } : {};
 }
 
-function stripVersionConstraint(raw: string): string {
-  const m = raw.match(/(\d+(?:\.\d+){0,2})/);
-  if (m && m[1]) return m[1];
-  return raw.trim();
+/**
+ * The version `engines.node` names: `22`, `22.x`, `^22.11.0` (→ 22), `~22.11.0` (→ 22.11).
+ * An open range has none: `>=18` says the oldest Node that will do, and a pin of 18 would
+ * move the project to it.
+ */
+function nodePin(range: string): string | null {
+  const m = range.trim().match(/^([\^~])?v?(\d+)(\.\d+)?(\.\d+)?(?:\.[x*])*$/);
+  if (!m) return null;
+  const [, op, major = '', minor = '', patch = ''] = m;
+  if (op === '^') return major;
+  return major + minor + (op === '~' ? '' : patch);
 }
 
 const VERB_DESCRIPTIONS: Record<Verb, string> = {
@@ -244,8 +308,8 @@ const VERB_DESCRIPTIONS: Record<Verb, string> = {
 };
 
 function quoteToml(s: string): string {
-  // mise tasks accept basic strings; only escape backslash and double quote.
-  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  // A TOML basic string escapes as JSON does; a command of several lines stays one string.
+  return JSON.stringify(s);
 }
 
 function renderMiseToml(
@@ -262,8 +326,8 @@ function renderMiseToml(
   out.push('');
 
   if (stack === 'unknown' || stack === 'monorepo') {
-    out.push('# TODO(vdx): stack auto-detection вернул "' + stack + '". Замени на php/node/go/python/meta');
-    out.push('#   и заполни [tasks.*] блоки руками, либо перегенери: vdx init --stack <id>.');
+    out.push(`# TODO(vdx): the detected stack is "${stack}". Name one (php/node/go/python/meta) and fill in`);
+    out.push('#   [tasks.*] by hand, or write the file again: vdx init --stack <id> --force.');
     out.push('');
   }
 
@@ -328,56 +392,54 @@ export function planInit(
       scanStack = subs[0]!.stack;
     } else if (subs.length === 0) {
       warnings.push(
-        'stack="meta", но nested manifest не найден. mise.toml будет иметь пустой verbs[]; ' +
-          'заполни [tasks.*] руками.',
+        'stack="meta", and no nested manifest found: verbs[] of mise.toml stays empty. Fill in [tasks.*] by hand.',
       );
     } else {
       const list = subs.map((s) => `${s.relPath}(${s.stack})`).join(', ');
       warnings.push(
-        `stack="meta", найдено несколько subpackages: ${list}. ` +
-          'primary_subpackage не выбран; укажи его руками в блоке [_.vdx].',
+        `stack="meta", and several subpackages: ${list}. ` +
+          'None is taken as primary_subpackage: name it in the [_.vdx] block by hand.',
       );
     }
   } else if (!stackOverridden && (detectedStack === 'unknown' || detectedStack === 'monorepo')) {
     if (detectedStack === 'unknown') {
       warnings.push(
-        'autoDetectStack вернул "unknown" — в корне нет manifest и нет subpackages. ' +
-          'Передай --stack <id> (php|node|go|python|meta) либо отредактируй mise.toml вручную.',
+        'The stack is unknown: no manifest in the root and no subpackages. ' +
+          'Pass --stack <id> (php|node|go|python|meta), or edit mise.toml by hand.',
       );
     } else {
       const subs = findSubPackages(projectRoot);
       const list = subs.map((s) => `${s.relPath}(${s.stack})`).join(', ');
       warnings.push(
-        `autoDetectStack вернул "monorepo": ${list}. ` +
-          'Передай --stack <id> чтобы выбрать конкретный стек, либо --stack meta + укажи primary_subpackage.',
+        `The project is a monorepo: ${list}. ` +
+          'Pass --stack <id> to choose one stack, or --stack meta and name primary_subpackage.',
       );
     }
   }
 
   const scanCtx: Ctx = { projectRoot: scanRoot, stack: scanStack, cache: new Map() };
-  const tasks = listAllTasks(scanCtx);
+  const tasks = new Set(taskSources(scanCtx).keys());
 
   const mappings: VerbMapping[] = STANDARD_VERBS.map((verb) => {
     const sel = selectVerbTask(verb, tasks);
-    let runCommand: string | null = null;
-    if (sel.task) {
-      runCommand =
-        primarySubpackage !== null
-          ? renderRunCommandInSubpackage(sel.task, scanStack, scanRoot, primarySubpackage)
-          : renderRunCommand(sel.task, stack, projectRoot);
+    const commands = sel.task ? commandsOf(sel.task, scanCtx, primarySubpackage === null) : [];
+    const [runCommand, ...others] =
+      primarySubpackage === null ? commands : commands.map((c) => `cd ${primarySubpackage} && ${c}`);
+    if (runCommand === undefined) {
+      return { verb, nativeTask: null, runCommand: null, reason: 'not-found', alternatives: [] };
     }
     return {
       verb,
       nativeTask: sel.task,
       runCommand,
       reason: sel.reason,
-      alternatives: sel.alternatives,
+      // The same name in another file is named by its call: the name alone would say nothing.
+      alternatives: [...others, ...sel.alternatives],
     };
   });
 
-  // tools читаем из root независимо: для PHP/Node корневой manifest часто
-  // содержит engines/require php; для meta-проектов вынос tool-версий в
-  // root mise.toml — общая практика.
+  // [tools] is read from the root whatever the subpackage: a meta project keeps its
+  // tool versions in the root's mise.toml.
   const rootCtx: Ctx = { projectRoot, stack, cache: new Map() };
   const tools = collectTools(rootCtx);
   const baseline = opts.baseline ?? DEFAULT_BASELINE;
@@ -455,7 +517,7 @@ export function applyManifestKeys(text: string, keys: ManifestKeys, stack: strin
 
 export function writeInit(plan: InitPlan, opts: { force: boolean }): void {
   if (fs.existsSync(plan.miseTomlPath) && !opts.force) {
-    throw new Error(`mise.toml уже существует: ${plan.miseTomlPath}. Используй --force для перезаписи.`);
+    throw new Error(`mise.toml is there already: ${plan.miseTomlPath}. --force writes over it.`);
   }
   fs.writeFileSync(plan.miseTomlPath, plan.miseTomlContent, 'utf8');
 }
@@ -524,7 +586,7 @@ export function renderPlanSummary(plan: InitPlan, opts: { verbose?: boolean } = 
     lines.push('');
   }
   if (unmatched.length > 0) {
-    lines.push(`> Not mapped: ${unmatched.join(', ')}. Добавь тиски в \`mise.toml\` вручную.`);
+    lines.push(`> Not mapped: ${unmatched.join(', ')}. Add \`[tasks.<verb>]\` to \`mise.toml\` by hand.`);
     lines.push('');
   }
   lines.push('## Generated mise.toml');

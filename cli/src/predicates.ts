@@ -15,7 +15,14 @@ import {
 import { checkingJobs, ciSystems, ciTaskCalls, mainPushSteps, readWorkflows, shippingJobs, upstream } from './gha.ts';
 import { detectHookFrameworks } from './hooks.ts';
 import { branchRequiresChecks } from './hosting.ts';
-import { deployNotByHand, liveShareCard, trackedFileContains, vercelAfterCi } from './site.ts';
+import {
+  deployCallsTask,
+  deployNotByHand,
+  deploySmokesUrl,
+  liveShareCard,
+  trackedFileContains,
+  vercelAfterCi,
+} from './site.ts';
 import { covers, expandTasks, isVocabularyTask, projectTaskCalls } from './vocabulary.ts';
 import { at, isStringList, str } from './narrow.ts';
 
@@ -278,10 +285,16 @@ export const REGISTRY: Record<string, PredicateFn> = {
   /** Vercel deploys only after the checks: from a workflow, or its git deployments are off. */
   vercel_after_ci: vercelAfterCi,
 
-  /** A pattern in any tracked file outside vendor/ and node_modules/. */
+  /** deploy.php or a workflow on a push to main calls the Deployer task: `{ task: rollback }`. */
+  deploy_calls_task: deployCallsTask,
+
+  /** The deploy asks the site at the manifest's `url` and reads the answer. */
+  deploy_smokes_url: deploySmokesUrl,
+
+  /** A pattern in any tracked file outside vendor/ and node_modules/, Markdown aside. */
   tracked_file_contains: trackedFileContains,
 
-  /** The live home page at the manifest's `url`: `check: host` — og:image on the site; `image` — 200 image/png 1200×630. */
+  /** The live home page at the manifest's `url`: `check: tags` — og:image with its size; `host` — og:image on the site; `image` — 200 image/png 1200×630. */
   live_share_card: liveShareCard,
 
   // --- git-hygiene: the hook recognizer (schema 0.3) ---

@@ -11,7 +11,7 @@ schema_version: "0.3"
 
 metadata:
   name: vdx-rubric-vodmal
-  version: "1.24.0"
+  version: "1.29.0"
   description: "Personal maturity rubric for multi-stack projects (vodmal)"
   owner: vodmal
   homepage: "https://github.com/vodmal/vdx-rubric"
@@ -345,6 +345,7 @@ axes:
             - has_file: docker-compose.yml
             - has_file: Dockerfile
             - has_file: Makefile
+            - has_task: up
       L2:
         requires:
           any_of:
@@ -478,7 +479,13 @@ axes:
             - has_file: .env.dev
       L2:
         requires:
-          has_file: .env.example
+          any_of:
+            - has_file: .env.example
+            # Symfony: образец — закоммиченный .env, значения машины — в .env.local вне git.
+            - all_of:
+                - has_file: .env
+                - package_present: { name: symfony/framework-bundle, ecosystem: composer }
+                - file_contains: { path: .gitignore, pattern: "(^|\\n)/?\\.env\\.local" }
       L3:
         requires:
           any_of:
@@ -546,6 +553,9 @@ axes:
         requires:
           any_of:
             - package_present: { name: monolog/monolog, ecosystem: composer }
+            # monolog приходит с фреймворком: в composer.json сайта его нет.
+            - package_present: { name: laravel/framework, ecosystem: composer }
+            - package_present: { name: symfony/monolog-bundle, ecosystem: composer }
             - package_present: { name: winston, ecosystem: npm }
             - package_present: { name: pino, ecosystem: npm }
             - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
@@ -557,6 +567,7 @@ axes:
           any_of:
             - package_present: { name: sentry/sentry,         ecosystem: composer, anywhere: true }
             - package_present: { name: sentry/sentry-symfony, ecosystem: composer, anywhere: true }
+            - package_present: { name: sentry/sentry-laravel, ecosystem: composer, anywhere: true }
             - package_present: { name: '@sentry/node',        ecosystem: npm,      anywhere: true }
             - package_present: { name: '@sentry/browser',     ecosystem: npm,      anywhere: true }
             - package_present: { name: wpackagist-plugin/wp-sentry-integration, ecosystem: composer }
@@ -638,7 +649,7 @@ axes:
     levels:
       L1:
         requires:
-          file_contains: { path: docker-compose.yml, pattern: "ports:" }
+          file_contains: { path: docker-compose.yml, pattern: "ports:|traefik\\.enable" }
       L2:
         requires:
           any_of:
@@ -672,6 +683,7 @@ axes:
   - id: shared-infra-drift
     class: supporting
     description: "Подось shared-infra. Применимо только если shared-infra ≤ L3 (есть локальная копия)"
+    applies_when: { has_file: misc/traefik-global }
     storage: level
     default_target: L3
     fact_sources: [misc/traefik-global/README.md, misc/traefik-global/start.sh]
@@ -782,12 +794,18 @@ axes:
         hint: "рецепт выкладки в репо — Deployer, как deploy.php vorobyev.org"
       L2:
         requires:
-          file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "(healthz|readyz|/health\\b)" }
-        hint: "после переключения релиза рецепт бьёт в /healthz живого сайта — задача app:smoke-test в deploy.php vorobyev.org"
+          any_of:
+            - file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "(healthz|readyz|/health\\b)" }
+            # v1.29.0: smoke по адресу сайта из манифеста — у WordPress /healthz нет, пока его не
+            # напишут mu-плагином; главная и /wp-admin/ говорят то же (vdx 0.90).
+            - deploy_smokes_url: {}
+        hint: "после переключения релиза рецепт бьёт в /healthz живого сайта или в страницы по url манифеста (curl -f или проверка http_code) — задача app:smoke-test в deploy.php vorobyev.org"
       L3:
         requires:
-          file_contains: { paths: [deploy.php, .github/workflows/*.yml], pattern: "rollback" }
-        hint: "провал smoke-теста откатывает релиз (deploy:rollback) — deploy.php vorobyev.org"
+          # v1.29.0: вызов задачи, а не слово — слово есть и в комментарии, и в вызове
+          # deploy:rollback, которой в Deployer 7 нет (vdx 0.90).
+          deploy_calls_task: { task: rollback }
+        hint: "провал smoke-теста откатывает релиз: invoke('rollback') (в Deployer 7 deploy:rollback нет) — deploy.php vorobyev.org"
       L4:
         requires:
           gha_ship_needs_checks:
@@ -808,10 +826,14 @@ axes:
     levels:
       L1:
         requires:
-          all_of:
-            - tracked_file_contains: { pattern: "og:image:width" }
-            - tracked_file_contains: { pattern: "og:image:height" }
-        hint: "og:image с og:image:width и og:image:height в шаблоне страницы — app/x-page-meta.view.php vorobyev.org; маршрут генератора — письмом og-image-generator"
+          # v1.29.0: или теги на живой главной — у CMS их выводит SEO-плагин, который
+          # лежит на сервере, вне git (vdx 0.90).
+          any_of:
+            - all_of:
+                - tracked_file_contains: { pattern: "og:image:width" }
+                - tracked_file_contains: { pattern: "og:image:height" }
+            - live_share_card: { check: tags }
+        hint: "og:image с og:image:width и og:image:height в шаблоне страницы (app/x-page-meta.view.php vorobyev.org) или от SEO-плагина CMS; маршрут генератора — письмом og-image-generator"
       L2:
         requires:
           live_share_card: { check: host }

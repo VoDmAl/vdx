@@ -166,35 +166,55 @@ export function resolveConfigPath(root: unknown, jsonpath: string): unknown {
   return at(root, ...jsonpath.split('.'));
 }
 
+/** The file a task is defined in; `server` — server/package.json, its script `test` under the name `server:test`. */
+export type TaskSource = 'mise' | 'composer' | 'npm' | 'server' | 'make';
+
 /**
- * Aggregated task names from mise.toml, composer scripts, npm scripts, Makefile.
+ * Tasks of mise.toml, composer scripts, npm scripts and the Makefile, each with the
+ * files that define it: a name alone does not say which runner calls it.
  * Without the fallback: `vdx test` here runs this directory's tasks, not the other half's.
  */
-export function listAllTasks(ctx: Ctx): Set<string> {
-  const key = 'tasks:all';
-  if (ctx.cache.has(key)) return ctx.cache.get(key) as Set<string>;
-  const tasks = new Set<string>();
+export function taskSources(ctx: Ctx): Map<string, TaskSource[]> {
+  const key = 'tasks:sources';
+  if (ctx.cache.has(key)) return ctx.cache.get(key) as Map<string, TaskSource[]>;
+  const tasks = new Map<string, TaskSource[]>();
+  const add = (name: string, source: TaskSource): void => {
+    const sources = tasks.get(name) ?? [];
+    if (!sources.includes(source)) tasks.set(name, [...sources, source]);
+  };
   const own = ownCtx(ctx);
 
-  for (const k of Object.keys(dict(at(readToml(own, 'mise.toml'), 'tasks')) ?? {})) tasks.add(k);
-  for (const k of Object.keys(dict(at(readJson(own, 'composer.json'), 'scripts')) ?? {})) tasks.add(k);
-  for (const k of Object.keys(dict(at(readJson(own, 'package.json'), 'scripts')) ?? {})) tasks.add(k);
+  for (const k of Object.keys(dict(at(readToml(own, 'mise.toml'), 'tasks')) ?? {})) add(k, 'mise');
+  for (const k of Object.keys(dict(at(readJson(own, 'composer.json'), 'scripts')) ?? {})) add(k, 'composer');
+  for (const k of Object.keys(dict(at(readJson(own, 'package.json'), 'scripts')) ?? {})) add(k, 'npm');
   // monorepo-ish fallback: server/package.json (см. bookmap)
   for (const k of Object.keys(dict(at(readJson(own, 'server/package.json'), 'scripts')) ?? {})) {
-    tasks.add(`server:${k}`);
+    add(`server:${k}`, 'server');
   }
 
   const make = readText(own, 'Makefile');
   if (make) {
     const lines = make.split('\n');
     for (const line of lines) {
-      const m = line.match(/^([a-zA-Z0-9_.\-:]+)\s*:[^=]/);
-      if (m && m[1] && !m[1].startsWith('.')) tasks.add(m[1]);
+      // `up:` with nothing after the colon is a target too; `UP := …` is a variable.
+      const m = line.match(/^([a-zA-Z0-9_.\-:]+)\s*:(?!=)/);
+      if (m && m[1] && !m[1].startsWith('.')) add(m[1], 'make');
     }
   }
 
   ctx.cache.set(key, tasks);
   return tasks;
+}
+
+/** The names alone: does the project have the task, whoever runs it. */
+export function listAllTasks(ctx: Ctx): Set<string> {
+  const key = 'tasks:all';
+  let names = ctx.cache.get(key) as Set<string> | undefined;
+  if (!names) {
+    names = new Set(taskSources(ctx).keys());
+    ctx.cache.set(key, names);
+  }
+  return names;
 }
 
 /**

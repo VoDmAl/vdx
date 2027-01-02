@@ -1070,7 +1070,7 @@ function cmdInit(opts: ParsedArgs): void {
     const after = applyManifestKeys(before, { ...(kind ? { kind } : {}), ...(url ? { url } : {}) }, plan.stack);
     if (dryRun) {
       process.stdout.write(after);
-      process.stderr.write('\n[dry-run] mise.toml не записан.\n');
+      process.stderr.write('\n[dry-run] mise.toml not written.\n');
       return;
     }
     fs.writeFileSync(plan.miseTomlPath, after, 'utf8');
@@ -1088,7 +1088,7 @@ function cmdInit(opts: ParsedArgs): void {
   }
 
   if (dryRun) {
-    process.stderr.write('\n[dry-run] mise.toml не записан.\n');
+    process.stderr.write('\n[dry-run] mise.toml not written.\n');
     return;
   }
   try {

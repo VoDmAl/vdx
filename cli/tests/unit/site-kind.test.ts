@@ -106,6 +106,10 @@ describe('tracked_file_contains — any tracked file, outside vendor/ and node_m
     });
     expect(REGISTRY.tracked_file_contains!({ pattern: 'og:image:width' }, c)).toBe(true);
   });
+  it('a note that only speaks of the tags does not', () => {
+    const c = repo({ 'docs/tasks/share-card/workitem.md': 'the page needs og:image:width' });
+    expect(REGISTRY.tracked_file_contains!({ pattern: 'og:image:width' }, c)).toBe(false);
+  });
   it('vendor/ does not, nor an untracked file', () => {
     const c = repo({ 'vendor/a/b.twig': 'og:image:width' });
     fs.writeFileSync(path.join(c.projectRoot, 'loose.twig'), 'og:image:width');
@@ -131,6 +135,83 @@ describe('live_share_card — needs the url, asks the live site', () => {
   });
 });
 
+describe('deploy_calls_task — a call of the Deployer task, not its name in the text', () => {
+  const call = (files: Record<string, string>) => REGISTRY.deploy_calls_task!({ task: 'rollback' }, repo(files));
+  const php = (body: string) => call({ 'deploy.php': `<?php\n${body}\n` });
+  const ci = (cmd: string) => call({ '.github/workflows/deploy.yml': deployWorkflow(cmd) });
+
+  it("invoke('rollback') in the recipe, after code and an address on the same line too", () => {
+    expect(php("    if ($code !== '200') { invoke('rollback'); }")).toBe(true);
+    expect(php("set('smoke_url', 'https://example.org/'); invoke('rollback'); // deploy:rollback is not there")).toBe(
+      true,
+    );
+  });
+  it("a hook that runs it: fail('app:smoke-test', 'rollback')", () => {
+    expect(php("fail('app:smoke-test', 'rollback');")).toBe(true);
+  });
+  it('dep rollback in a workflow step, with options and among other commands', () => {
+    expect(ci('vendor/bin/dep rollback production')).toBe(true);
+    expect(ci('|\n          echo back\n          php vendor/bin/dep -v rollback production || true')).toBe(true);
+  });
+  it('deploy:rollback, which Deployer 7 does not have, is no call of rollback — and the reason says so', () => {
+    expect(reason(php("invoke('deploy:rollback');"))).toMatch(/no call of the Deployer task `rollback`/);
+    expect(reason(ci('vendor/bin/dep deploy:rollback production'))).toMatch(/`rollback`/);
+  });
+  it('a comment is no call', () => {
+    expect(reason(php("// invoke('rollback');"))).not.toBeNull();
+    expect(reason(php("# invoke('rollback');"))).not.toBeNull();
+    expect(reason(php("/**\n * by hand: invoke('rollback')\n */"))).not.toBeNull();
+    expect(reason(ci('|\n          # vendor/bin/dep rollback production\n          true'))).not.toBeNull();
+  });
+  it('a message is no call, nor a hook on the rollback itself', () => {
+    expect(reason(php("writeln('roll back by hand: dep rollback');"))).not.toBeNull();
+    expect(reason(php("after('rollback', 'cache:clear');"))).not.toBeNull();
+    expect(reason(ci('echo "by hand: vendor/bin/dep rollback"'))).not.toBeNull();
+  });
+});
+
+describe('deploy_smokes_url — the deploy asks the site at the url of the manifest', () => {
+  const url = 'https://www.example.org';
+  const ask = (files: Record<string, string>, extra: Partial<Ctx> = { url }) =>
+    REGISTRY.deploy_smokes_url!({}, repo(files, extra));
+  const php = (body: string) => ask({ 'deploy.php': `<?php\n${body}\n` });
+
+  it('curl -f or a check of http_code at the address itself', () => {
+    expect(php("run('curl -fsS https://www.example.org/wp-admin/');")).toBe(true);
+    expect(php(`$code = run("curl -s -o /dev/null -w '%{http_code}' https://example.org/");`)).toBe(true);
+  });
+  it('through a variable of the recipe, one that is taken from another too', () => {
+    const body = [
+      "host('prod')->set('public_url', 'https://www.example.org');",
+      "task('app:smoke-test', function () {",
+      "    $base = get('public_url');",
+      `    $code = runLocally("curl -s -o /dev/null -w '%{http_code}' {$base}/");`,
+      '});',
+    ];
+    expect(php(body.join('\n'))).toBe(true);
+    expect(php("set('site', 'https://example.org');\nrun('curl -f {{site}}/');")).toBe(true);
+  });
+  it('a workflow step on the push that deploys', () => {
+    expect(
+      ask({ '.github/workflows/deploy.yml': deployWorkflow('curl --fail --retry 3 https://www.example.org/') }),
+    ).toBe(true);
+  });
+  it('another host, a request whose answer nobody reads, a comment: no', () => {
+    const none = /no smoke test/;
+    expect(
+      reason(php("set('u', 'https://www.example.org');\nrun('curl -fsS https://getcomposer.org/installer');")),
+    ).toMatch(none);
+    expect(reason(php("run('curl -s https://www.example.org/ > /dev/null');"))).toMatch(none);
+    expect(reason(php("// run('curl -f https://www.example.org/');"))).toMatch(none);
+    expect(reason(php("run('curl -f https://www.example.org.evil.net/');"))).toMatch(none);
+  });
+  it('no url in the manifest: not met, and why', () => {
+    expect(reason(ask({ 'deploy.php': "<?php run('curl -f https://www.example.org/');" }, {}))).toMatch(
+      /no url in the manifest/,
+    );
+  });
+});
+
 describe('judgeShareCard — what the live answers mean', () => {
   const page = (html: string, url = 'https://www.example.org/') => ({ status: 200, url, html });
   const OG = '<meta property="og:image" content="/og/home.png?v=1">';
@@ -145,6 +226,14 @@ describe('judgeShareCard — what the live answers mean', () => {
   });
   it('no og:image on the home page', () => {
     expect(judgeShareCard('host', page('<html></html>'), null)).toEqual({ no: 'the home page has no og:image' });
+  });
+  it('tags: the page names the picture and its size, whoever printed them', () => {
+    const size = '<meta property="og:image:width" content="800" /><meta content="592" property="og:image:height" />';
+    expect(judgeShareCard('tags', page(OG + size), null)).toBe(true);
+    expect(judgeShareCard('tags', page(OG), null)).toEqual({
+      no: 'the home page has no og:image:width, og:image:height',
+    });
+    expect(judgeShareCard('tags', page(size), null)).toEqual({ no: 'the home page has no og:image' });
   });
   it('image: 200, image/png, 1200×630', () => {
     expect(judgeShareCard('image', page(OG), { status: 200, type: 'image/png', width: 1200, height: 630 })).toBe(true);

@@ -6,14 +6,20 @@
  *   runs ships the working tree of whoever runs it, not a checked commit;
  * - `vercel_after_ci` — Vercel's git integration deploys every push unless a
  *   workflow does the deploy after the checks (or git deployments are off);
+ * - `deploy_calls_task` — the recipe or the deploying workflow calls a Deployer
+ *   task (`rollback`); its name in a comment or a message is no call;
+ * - `deploy_smokes_url` — the deploy asks the site at the manifest's `url` and
+ *   reads the answer: a CMS without a /healthz is smoke-tested by its own pages;
  * - `tracked_file_contains` — a pattern in any file git tracks, outside
- *   vendor/ and node_modules/ (templates live deep in a theme);
- * - `live_share_card` — the home page at the manifest's `url`: its og:image is
- *   served by the site itself (`host`), and answers 200 image/png 1200×630
- *   (`image`). Reads only; offline or without `url` — not checked.
+ *   vendor/ and node_modules/ (templates live deep in a theme), Markdown aside:
+ *   a note about the tags is not the tags;
+ * - `live_share_card` — the home page at the manifest's `url`: it names the
+ *   picture and its size (`tags`), the og:image is served by the site itself
+ *   (`host`), and answers 200 image/png 1200×630 (`image`). Reads only; offline
+ *   or without `url` — not checked.
  */
 import { execFileSync } from 'node:child_process';
-import { fileExists, readJson, type Ctx } from './facts.ts';
+import { fileExists, readJson, readText, type Ctx } from './facts.ts';
 import { readWorkflows } from './gha.ts';
 import { at, str } from './narrow.ts';
 import type { Args, No, Unknown, Verdict } from './predicates.ts';
@@ -57,6 +63,68 @@ export function vercelAfterCi(_args: Args, ctx: Ctx): true | No {
   return { no: `Vercel deploys every push (${config}), not after the checks` };
 }
 
+// --- what the deploy does, read from deploy.php and the workflows a push to main starts ---
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The recipe without its comments; a string keeps what looks like one (`'https://…'`). */
+function recipeCode(ctx: Ctx): string {
+  return (readText(ctx, 'deploy.php') ?? '').replace(
+    /'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|\/\*[\s\S]*?\*\/|(?:\/\/|#(?!\[))[^\n]*/g,
+    (m) => (/^['"]/.test(m) ? m : ''),
+  );
+}
+
+/** The commands of the steps, without shell comments. */
+const ciCode = (ctx: Ctx): string => ciCommands(ctx).replace(/(^|\s)#[^\n]*/g, '$1');
+
+export function deployCallsTask(args: Args, ctx: Ctx): true | No {
+  const task = str(args.task) ?? '';
+  const name = `['"]${escapeRe(task)}['"]`;
+  // `after('rollback', …)` hooks onto the task; only the second argument of a hook is run.
+  const inRecipe = new RegExp(`\\binvoke\\(\\s*${name}|\\b(?:fail|after|before)\\(\\s*['"][^'"]+['"]\\s*,\\s*${name}`);
+  const inStep = new RegExp(`^\\s*(?:php\\s+)?(?:\\S*/)?dep(?:\\s+-\\S+)*\\s+${escapeRe(task)}(?!\\S)`);
+  if (inRecipe.test(recipeCode(ctx))) return true;
+  if (
+    ciCode(ctx)
+      .split(/&&|\|\||;|\n|\|/)
+      .some((c) => inStep.test(c))
+  )
+    return true;
+  return { no: `no call of the Deployer task \`${task}\` in deploy.php or in a workflow on a push to main` };
+}
+
+/**
+ * Lines of `code` that ask the site and read the answer: curl that fails on an HTTP
+ * error or prints its code, at the site's address — written there, or held by a name
+ * the code gave it (`set('public_url', …)`, `$base = get('public_url')`).
+ */
+function smokes(code: string, site: RegExp): boolean {
+  const lines = code.split('\n');
+  const names = new Set<string>();
+  const holds = (line: string): boolean =>
+    site.test(line) ||
+    [...names].some((n) => new RegExp(`\\{\\{\\s*${n}\\s*\\}\\}|\\bget\\(\\s*['"]${n}['"]|\\$\\{?${n}\\b`).test(line));
+  for (let before = -1; before !== names.size;) {
+    before = names.size;
+    for (const line of lines) {
+      const name = line.match(/\bset\(\s*['"](\w+)['"]|\$(\w+)\s*=(?!=)|^\s*(?:export\s+)?(\w+)=/);
+      if (name && holds(line)) names.add((name[1] ?? name[2] ?? name[3])!);
+    }
+  }
+  return lines.some((l) => /\bcurl\b/.test(l) && /\s-[a-zA-Z]*f|\s--fail\b|http_code/.test(l) && holds(l));
+}
+
+export function deploySmokesUrl(_args: Args, ctx: Ctx): true | No {
+  if (!ctx.url || !URL.canParse(ctx.url)) {
+    return { no: 'no /healthz in the deploy, and no url in the manifest ([_.vdx] url) to look for a smoke test of' };
+  }
+  const host = new URL(ctx.url).host.replace(/^www\./, '');
+  const site = new RegExp(`//(?:www\\.)?${escapeRe(host)}(?![\\w.:-])`);
+  if (smokes(recipeCode(ctx), site) || smokes(ciCode(ctx), site)) return true;
+  return { no: `no smoke test in the deploy: neither /healthz nor a checked request to ${host}` };
+}
+
 export function trackedFileContains(args: Args, ctx: Ctx): boolean {
   const pattern = str(args.pattern);
   if (!pattern) return false;
@@ -75,6 +143,7 @@ export function trackedFileContains(args: Args, ctx: Ctx): boolean {
         '.',
         ':(exclude,glob)**/vendor/**',
         ':(exclude,glob)**/node_modules/**',
+        ':(exclude,glob)**/*.md',
       ],
       { stdio: ['ignore', 'ignore', 'ignore'] },
     );
@@ -101,19 +170,25 @@ export interface ImageProbe {
   height?: number;
 }
 
-/** The og:image of a page, absolute; null when it has none. */
-function ogImage(page: PageProbe): string | null {
+/** The content of the page's first `<meta property="…">` that has one. */
+function metaContent(page: PageProbe, property: string): string | null {
   for (const tag of page.html.match(/<meta\b[^>]*>/gi) ?? []) {
-    if (!/\bproperty\s*=\s*["']og:image["']/i.test(tag)) continue;
+    if (tag.match(/\bproperty\s*=\s*["']([^"']+)["']/i)?.[1]?.toLowerCase() !== property) continue;
     const content = tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1];
-    if (!content) continue;
-    try {
-      return new URL(content.replace(/&amp;/g, '&'), page.url).href;
-    } catch {
-      return null;
-    }
+    if (content) return content;
   }
   return null;
+}
+
+/** The og:image of a page, absolute; null when it has none. */
+function ogImage(page: PageProbe): string | null {
+  const content = metaContent(page, 'og:image');
+  if (!content) return null;
+  try {
+    return new URL(content.replace(/&amp;/g, '&'), page.url).href;
+  } catch {
+    return null;
+  }
 }
 
 /** What the live answers say for `check`; `image` is the probe of the og:image, when one was asked. */
@@ -121,6 +196,10 @@ export function judgeShareCard(check: string, page: PageProbe, image: ImageProbe
   if (page.status !== 200) return { no: `the home page answered ${page.status}` };
   const og = ogImage(page);
   if (!og) return { no: 'the home page has no og:image' };
+  if (check === 'tags') {
+    const missing = ['og:image:width', 'og:image:height'].filter((p) => metaContent(page, p) === null);
+    return missing.length === 0 ? true : { no: `the home page has no ${missing.join(', ')}` };
+  }
   if (check === 'host') {
     const site = new URL(page.url).host;
     const pic = new URL(og).host;

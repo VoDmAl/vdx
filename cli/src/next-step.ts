@@ -88,9 +88,14 @@ function leaf(name: string, args: Args): string {
       return 'deploy.php run by a workflow on a push to main, not by hand';
     case 'vercel_after_ci':
       return 'Vercel deploying from a workflow after the checks, not on every push';
+    case 'deploy_calls_task':
+      return `a call of the Deployer task ${code(args.task)} in deploy.php or in a workflow on a push to main`;
+    case 'deploy_smokes_url':
+      return 'the deploy asking the site at the url of the manifest and checking the answer (curl -f, http_code)';
     case 'tracked_file_contains':
       return `a tracked file containing /${text(args.pattern)}/`;
     case 'live_share_card':
+      if (args.check === 'tags') return 'og:image, og:image:width and og:image:height on the live home page';
       return args.check === 'host'
         ? "the home page's og:image served by the site itself (url in the manifest)"
         : "the home page's og:image answering 200 image/png 1200×630 (url in the manifest)";

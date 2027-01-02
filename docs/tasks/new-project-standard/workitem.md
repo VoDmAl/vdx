@@ -460,6 +460,54 @@ www.t23b.org — `secrets-config` L1 → L3, `observability` L1 → L4; сайт
 проектов без копии Traefik `shared-infra-drift` — `excluded`. Общий уровень ни у кого не изменился.
 **Implication:** Sidetrack #7. Сайтам отвечено: файлов ради этих осей не заводить.
 
+### #15 / 2027-01-02 / WordPress — правка проверок `site`, не класс; выкладку и карточку узнаём по делу, а не по слову
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** Sidetracks #6, #7; `deploy.php` и workflow восьми сайтов на m3; `vdx audit --rubric` до (0.89.0, сет
+v1.28.0) и после (дерево, сет v1.29.0) на одиннадцати каталогах DL #14; с сетью — главные двух сайтов на WordPress. Шаг 11
+очереди штаба.
+**Context:** проверки `site` искали слово в файле: «rollback» есть и в комментарии, и в вызове `deploy:rollback`, которого
+в Deployer 7 нет; теги карточки у WordPress выводит плагин с сервера.
+**Выбор:**
+1. Класса `wordpress` нет: «сайт — класс, не стек» (DL #4, п. 2), а новые формы полезны любому сайту. Согласен штаб.
+2. `site-deploy` L3 — предикат `deploy_calls_task: { task: rollback }`: `invoke('rollback')`, `fail(…, 'rollback')`,
+   `dep rollback` в шаге workflow на push в main. Предикат, а не regex в сете: комментарии PHP и YAML одним regex не
+   отсечь, и «What next» говорит словами.
+3. `site-deploy` L2 — или `deploy_smokes_url`: `curl -f` либо проверка `http_code` по `url` манифеста, адрес — сам или через
+   имя рецепта. Запрос, чьего ответа никто не смотрит (прогрев кеша), — не smoke.
+4. `site-share-card` L1 — или `live_share_card: { check: tags }` на главной. Офлайн и без `url` — «не проверено», а не L0,
+   поэтому `vdx audit --check` на старте сессии об этой оси молчит; `vdx audit` с сетью говорит.
+5. `tracked_file_contains` не читает `*.md`: у обоих сайтов на WordPress теги нашлись только в их же кристаллах, и mediko
+   стоял на L1 с главной без `og:image`.
+**Why:** сдвинулось названное в DL #14 и `site-share-card` у двух сайтов на WordPress: офлайн — «не проверено» (mediko был
+L1, evermind — L0), с сетью mediko — L1 по плохой причине до п. 5, L0 после: «the home page has no og:image». `site-deploy`
+у всех пяти сайтов с классом остался L4. Общий уровень ни у кого не изменился.
+**Implication:** сет v1.29.0, нужен vdx 0.90 (старый отказывается от файла сета по имени предиката). www.t23b.org с классом
+`site` встал бы на `site-deploy` L1, как и по старому сету: smoke там — консольная команда без адреса сайта. Его workflow
+зовёт `deploy:rollback`, которой нет; агенту сайта об этом уже написано (`www.t23b.org/deploy-rollback-task-missing`).
+
+### #16 / 2027-01-02 / `vdx init`: команда — по файлу задачи; `node` — только названная версия, `php` — никогда
+
+**Source:** assistant
+**Basis:** observed
+**Basis-detail:** Sidetracks #4, #5, #7; `vdx init --dry-run` из дерева на www.t23b.org и mediko; тесты `init.test.ts`.
+**Context:** `init` писал команду по стеку проекта, а `[tools]` — по нижней границе диапазона.
+**Выбор:**
+1. `taskSources` (`cli/src/facts.ts`) помнит файлы, где задача определена; команда — `composer`, `npm run`/`pnpm run`/`yarn`
+   по lock-файлу, `cd server && …`, `make`, `mise run`. Имя в двух файлах — раннер стека первым, вызов второго назван в
+   alternatives.
+2. Задача, которая есть только в корневом `mise.toml`, отдаёт свою команду, а не `mise run <она же>`: `--force` пишет
+   этот файл заново, и задача звала бы себя.
+3. `php` в `[tools]` не пишется вовсе (DL #14, п. 7). `node` пишется, когда `engines.node` называет версию: `22`, `22.x`,
+   `^22.11` (→ 22), `~22.11` (→ 22.11). Открытый диапазон (`>=18`) — нет: это самый старый Node, с которым проект
+   работает, и закрепление увело бы на него.
+4. Весь вывод `init` и созданный файл — по-английски; тест ищет кириллицу в любом плане, а не одну строку.
+**Why:** Node mise ставит готовым, так что верное закрепление полезно; неверное хуже, чем никакого. Оси это не меняет:
+`reproducibility` L3 — сам `mise.toml`.
+**Implication:** заодно найдено: цель `up:` без зависимостей `listAllTasks` в `Makefile` не видел (ждал символ после
+двоеточия) — исправлено, это читают и оси аудита. CLI 0.90.0.
+
 ## Sidetracks
 
 ### #1. Проверка og:image — кандидат первой проверки «стандарта сайта»
@@ -508,7 +556,7 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 английского вывода. Агенты сайтов увидят её на первом шаге стандарта (у evermind и www.vrbv.us
 `mise.toml` нет). Правка — одна строка по-английски, с тестом на вывод плана; основная сессия.
 
-**Status:** open
+**Status:** resolved 2027-01-02 → Decision Log #16, п. 4; выйдет в CLI 0.90.0.
 
 ### #5. `vdx init` пишет задачу npm командой composer
 
@@ -526,7 +574,7 @@ smoke-тест с откатом — у всех трёх сайтов infra-hq,
 `build` и `test`, `package-lock.json`; ждём `npm run build` / `npm run test`. Основная сессия, выпуском CLI.
 Сайт от ответа не зависит: задачи в `mise.toml` правит руками его рабочая сессия (кристалл `vdx-site-standard`).
 
-**Status:** open
+**Status:** resolved 2027-01-02 → Decision Log #16, пп. 1–2; выйдет в CLI 0.90.0.
 
 ### #6. Стандарт сайта на WordPress: оси, которые меряют файлы, а у WP это делает плагин на сервере
 
@@ -550,7 +598,8 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
 Наклон сессии intercom — правка проверок (п. 1, 3): их форма полезна и не-WP сайтам, класс по стеку
 противоречит DL #4, п. 2 («сайт — класс, не стек»); п. 4 — отдельно, по слову владельца.
 
-**Status:** open
+**Status:** open — пп. 1 и 3 решены 2027-01-02 (Decision Log #15), п. 2 — раньше (#13). Открыт п. 4: версия ядра и
+плагинов WordPress мимо git, ждёт слова владельца.
 
 ### #7. Правка проверок `site` по письмам vorobyev.name и www.vrbv.us
 
@@ -566,7 +615,8 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
    audit` остановит и выкладку, которая к совету не относится, — спросить владельца; рекомендация — поднять.
 Тем же выпуском — Sidetracks #4, #5 (`init`) и #6 (WordPress).
 
-**Status:** open
+**Status:** open — сет, предикат `rollback` и `init` сделаны 2027-01-02 (Decision Log #14–#16). Открыта цель
+`dependency-hygiene` L2 у `site`: вопрос у владельца, пересмотр 2027-01-05.
 
 ## Next actions
 
@@ -679,9 +729,15 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
       2026-12-24 — трое из четырёх сайтов infra-hq с `kind = "site"` (их письма штабу): vorobyev.org — все оси на цели,
       www.vrbv.us и vorobyev.name — вопросы о проверках, Decision Log #14. У четвёртого, сайта на Grav, на lft
       2027-01-02 `kind` в манифесте нет.
-- [ ] Sidetrack #7: сет minor по патчу, `init` без `[tools] php`, вызов `rollback`, вопрос владельцу о цели
-      `dependency-hygiene` L2; после выпуска — строка vorobyev.name (`vorobyev-name-site-predicates`) и www.vrbv.us
-      (`site-standard-axes-vrbv`) с версией
+- [x] Sidetrack #7: сет minor по патчу, `init` без `[tools] php`, вызов `rollback` — 2027-01-02, сет v1.29.0
+      (Decision Log #14–#16)
+- [ ] Sidetrack #7: цель `dependency-hygiene` у `site` — L2 (`composer audit` в CI) или прежняя L1 — when: слово владельца,
+      вопрос в его списке у infra-hq, пересмотр ⏰ 2027-01-05; check: `/vdm:intercom check`. «Да» — сет minor и строка сайтам
+- [ ] После выпуска 0.90.0 — строка с версией: vorobyev.name (`vorobyev-name-site-predicates`), www.vrbv.us
+      (`site-standard-axes-vrbv`), www.t23b.org (`vdx-init-maps-missing-composer-script`), mediko
+      (`site-standard-wordpress-fit`: L1 карточки — по живой главной, на ней нет `og:image`) — when: 0.90.0 в npm, не раньше
+      2027-01-04; check: `npm view @vodmal/vdx-cli version --prefer-online`
+- [ ] Sidetrack #6, п. 4: версия ядра и плагинов WordPress мимо git — нужна ли ось — when: слово владельца, срока нет
 - [x] ТЗ, § «Открыто»: что защищать у origin в gitolite (`branch-protection`
       сайта) — к выпуску 3. **Решено 2026-11-28** (Decision Log #7–#9); ТЗ, Р9. Брейншторм с владельцем 2026-11-28 (brainstorm + grill),
       факты: у 15 из 31 репо gitolite хук `github-mirror-organization` (`git push
@@ -704,11 +760,10 @@ mediko-hq/mediko-onto-site-standard`) — ответ «стандарт под W
       проектам; слова владельца дословно — when: этот ход; check: `/vdm:intercom sent` —
       письмо лежит у infra-hq; итог штаба — ответом в цепочку. **Ушло 2026-11-28**
       (`infra-hq/reverse-mirror-github-origin`), сессия intercom infra-hq поднята.
-- [ ] Sidetrack #4: строка `init` о ненайденных глаголах — по-английски, без «тиски», с тестом; выпуском CLI
-- [ ] Sidetrack #5: `init` пишет команду по источнику задачи, не по стеку; тест на форме www.t23b.org; выпуском
-      CLI. После выпуска — строка агенту www.t23b.org в цепочку `vdx-init-maps-missing-composer-script`, что вышло
-- [ ] Sidetrack #6: WordPress на стандарте `site` — правка проверок `site-share-card` L1 и `site-deploy` L2 по `url`
-      или свой класс; сет minor; итог агенту mediko на `site-standard-wordpress-fit` (первый ответ ушёл 2026-12-04)
+- [x] Sidetrack #4: строка `init` о ненайденных глаголах — по-английски, без «тиски», с тестом — 2027-01-02 (DL #16)
+- [x] Sidetrack #5: `init` пишет команду по источнику задачи, не по стеку; тест на форме www.t23b.org — 2027-01-02 (DL #16)
+- [x] Sidetrack #6: WordPress на стандарте `site` — правка проверок `site-share-card` L1 и `site-deploy` L2 по `url` —
+      2027-01-02 (DL #15)
 - [ ] Итог infra-hq на `reverse-mirror-github-origin`: как развели (nas-info — сборщик,
       gitolite-admin — снять хуки вместе с origin, проекты — remote и тексты выкладки) и
       вопрос владельцу о доступе второго человека к www.t23b.org — when: их письмо, срока нет;

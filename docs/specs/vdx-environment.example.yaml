@@ -14,13 +14,22 @@ schema_version: "0.1"
 
 metadata:
   name: vdx-environment-vodmal
-  version: "1.24.0"
+  version: "1.29.0"
   owner: vodmal
   description: "How vodmal runs an agent in a project"
 
 agent:
   command: claude
-  args: [--dangerously-skip-permissions]
+  # Every session runs at xhigh effort (an intercom one at high, the rule
+  # intercom-effort below); to change the level, change it here. Claude
+  # Code keeps the effort per model (modelSettings.<model>.effortLevel in
+  # ~/.claude/settings.json), and a new model starts at its own default: Opus 5.6
+  # ran at medium from 2026-12-22 until that was noticed on 12-27. The flag holds
+  # for any model, after /model and --continue too (tried on 2.1.358). Not
+  # CLAUDE_CODE_EFFORT_LEVEL: by the docs it outranks /effort, and the level could
+  # not be changed inside a session. A running session takes it on its next
+  # start. The owner's words 2026-12-27 (infra-hq effort-flag-in-agent-profile).
+  args: [--dangerously-skip-permissions, --effort, xhigh]
   resume_args: [--continue]
   # The project's intercom session (vdx ai --intercom, vdx 0.36+) starts with this
   # prompt: the inbox is its work — each letter taken, handled, answered —
@@ -97,6 +106,21 @@ agent:
           - config_value: {path: mise.toml, jsonpath: _.vdx.kind, equals: content}
           - config_value: {path: mise.toml, jsonpath: vdx.kind, equals: content}
       args: [--settings, '{"enabledPlugins":{"typesafe@typesafe-ai":false,"security-audit@netresearch-claude-code-marketplace":false},"skillOverrides":{"anthropic-skills:docx":"off","anthropic-skills:pptx":"off","anthropic-skills:xlsx":"off","anthropic-skills:google-workspace":"off","anthropic-skills:morning":"off","anthropic-skills:import-memory":"off"}}']
+    # The project's intercom session runs at high, a step below the xhigh of
+    # agent.args: it handles letters and writes no code. Not medium: nobody sits
+    # at it, and medium is the level the owner found too weak. Of two --effort
+    # flags Claude Code takes the last (tried on 2.1.358), and vdx puts a rule's
+    # args after agent.args. A rule must have an `if`; this one always holds, no
+    # project has a .vdx-never. vdx 0.67+: an older one skips `session` and
+    # would give high to every session. Before the channel flag below, like the
+    # rules above. The owner's word 2026-12-27 (vdx intercom-effort-high).
+    - id: intercom-effort
+      description: "The project's intercom session runs at effort high; every other session at the level in agent.args"
+      if:
+        not:
+          has_file: {path: .vdx-never}
+      session: intercom
+      args: [--effort, high]
     # echelon sends its consumers' agents Claude Code channel events: mail
     # while the project's mail window is open (mail.watch), and to every
     # consumer "the project's slice is complete". A session started without
@@ -125,6 +149,25 @@ agent:
       if:
         has_file: {path: wiki/vault-health.md}
       args: [--chrome]
+    # A content project (t23b-content) reads the sites of Scout councils and
+    # parks, which often refuse a script. It opens them in the browser of the
+    # Playwright MCP, whose profile folder is its own, not in the owner's Chrome:
+    # the agent runs without permission prompts, and a page that carries
+    # instructions must not meet the owner's logins. --no-chrome, not the mere
+    # absence of --chrome: claudeInChromeDefaultEnabled in ~/.claude.json turns
+    # Chrome on for every session. A second Chrome profile does not hold: Claude
+    # Code 2.1.358 ties no session to one and takes whichever is connected.
+    # v1.25.0-v1.27.0 had --chrome here (content-chrome, asked 2026-12-25); the
+    # owner left the choice to the agent 2026-12-27, the effect to be measured:
+    # docs/tasks/agent-profile-effort-and-hq-model, review 2027-01-11. Same class
+    # test as content-without-code-plugins.
+    - id: content-without-owner-chrome
+      description: "Content project (kind = \"content\"): no Claude in Chrome; public pages open in the Playwright browser"
+      if:
+        any_of:
+          - config_value: {path: mise.toml, jsonpath: _.vdx.kind, equals: content}
+          - config_value: {path: mise.toml, jsonpath: vdx.kind, equals: content}
+      args: [--no-chrome]
 
 session:
   multiplexer: tmux          # tmux | none; without tmux installed, runs in this terminal
