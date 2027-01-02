@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { type Environment, expandHome, shellQuote } from './ai.ts';
 import { remoteParts } from './author.ts';
 import {
+  type Ending,
   finishOwn,
   hasShelveSets,
   missingRefs,
@@ -13,10 +14,11 @@ import {
   ownOf,
   SECOND_CLONE_REFS,
   unknownGitEntries,
+  verdict,
 } from './own.ts';
 import { agentTrees } from './worktree-guard.ts';
 import { carryOut, loadProfile, type Planned, profileMachines, projectRootOf, worktreeMain } from './move.ts';
-import { carried, settleDepsOf } from './move-run.ts';
+import { carried, settleDepsOf, WHERE } from './move-run.ts';
 import type { ShelfSteps } from './move-state.ts';
 import { EXIT_FAILED, EXIT_MOVED, EXIT_USAGE, isPart, type MoveDeps, realish, tilde, within } from './move-steps.ts';
 import { settle, type Spot } from './settle.ts';
@@ -244,6 +246,7 @@ function takeLink(
           : ''
       }${own.skipped.length ? `; gone with it, as Syncthing does not carry them: ${named(own.skipped)}` : ''}`,
     );
+    planned.gone = { with: 'its second clone', names: own.skipped };
     if (own.carried.length || extras.length) planned.prepareWrites = [`${clone}${OWN_SUFFIX}`];
     if (missing.length || own.carried.length || extras.length)
       planned.prepare = { kind: 'second clone', clone, project: root, refs: missing, own, extras };
@@ -535,21 +538,33 @@ export function runShelve(input: { sources: string[]; dryRun: boolean }, deps: M
   const machines = profileMachines(environment, deps.env);
   const settling = settleDepsOf(deps);
   const wrote: Spot[] = [];
+  const ended = new Map<string, Ending>();
   for (const p of inPlace) {
     log(`${path.basename(p.root)}:`);
     const settled = settle([{ path: p.root, machines }], tilde(p.root, home), settling);
     if (!settled.ok) {
-      log(
-        `  ✗ Syncthing has not settled it: ${settled.why} — its own stays inside the clone; later: vdx shelve ${shellQuote(tilde(p.root, home))}`,
-      );
+      const later = `later: vdx shelve ${shellQuote(tilde(p.root, home))}`;
+      log(`  ✗ Syncthing has not settled it: ${settled.why} — its own stays inside the clone; ${later}`);
+      ended.set(p.root, {
+        but: [
+          `its own is still inside the clone, Syncthing has not settled it (${settled.why}): nothing is lost, ${later}`,
+        ],
+      });
       code = EXIT_FAILED;
       continue;
     }
-    if (!finishOwn({ kind: 'keep', own: p.own }, p.root, deps.today, true, deps)) code = EXIT_FAILED;
+    const done = finishOwn({ kind: 'keep', own: p.own }, p.root, deps.today, true, deps);
+    if (!done.ok) code = EXIT_FAILED;
+    ended.set(p.root, done);
     wrote.push({ path: p.root, machines }, { path: `${p.root}${OWN_SUFFIX}`, machines });
   }
   // What keepOwn wrote here, on the other machines before the command ends (Sidetrack #18).
-  if (!carried(wrote, settling, deps)) code = EXIT_FAILED;
+  const behind = carried(wrote, settling, deps);
+  if (behind !== null) code = EXIT_FAILED;
+  for (const [root, end] of ended) {
+    const late = behind !== null && wrote.some((s) => s.path === root) ? [behind] : [];
+    log(verdict(path.basename(root), WHERE['shelve']!, { ...end, but: [...(end.but ?? []), ...late] }));
+  }
   return code;
 }
 
@@ -630,6 +645,7 @@ function secondCheckout(root: string, clone: string, deps: MoveDeps): Planned | 
     to: clone,
     drop: true,
     notes,
+    gone: { with: 'the folder', names: own.skipped },
     prepare: { kind: 'second checkout', checkout: root, clone, own, extras, name },
     // The checkout goes: what it left in the clone and beside it is all there is of it (Sidetrack #18).
     ...(kept.length ? { prepareWrites: [clone, `${clone}${OWN_SUFFIX}`] } : {}),

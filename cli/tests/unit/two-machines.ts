@@ -30,7 +30,7 @@ export const config = (home: string) => path.join(home, '.claude');
 export const projDir = (home: string) => path.join(home, 'AI Projects', 'proj');
 export const ga = (home: string) => path.join(home, 'AI Projects', 'GA', 'proj');
 export const bin = (home: string) => path.join(home, '.local', 'bin');
-export const ID = (home: string) => (home === here ? 'HERE-ID' : 'M3-ID');
+const ID = (home: string) => (home === here ? 'HERE-ID' : 'M3-ID');
 const NAS = { device: 'NAS-ID', name: 'vodmal-nas-nyc' };
 
 /** What a machine's fake syncthing-caught-up answers: its Syncthing folders, and the codes. */
@@ -41,6 +41,8 @@ interface SyncConfig {
   toCode?: number;
   /** Its words for a verdict that is not `caught-up` (`detail` of the real one). */
   why?: string;
+  /** A verdict of its own for a path that ends so: `{ "repos/x": "outgoing" }`. */
+  verdicts?: Record<string, string>;
 }
 const syncConfig = (home: string): SyncConfig =>
   JSON.parse(fs.readFileSync(path.join(bin(home), 'sync.json'), 'utf8')) as SyncConfig;
@@ -94,10 +96,14 @@ function machine(home: string): void {
 const fs = require('fs'), path = require('path');
 const c = JSON.parse(fs.readFileSync(path.join(__dirname, 'sync.json'), 'utf8'));
 const verdict = ['caught-up', 'incoming', 'outside', 'unknown'];
+// As the real one: a link is followed, a path that is not there is resolved as far as it is.
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.join(real(path.dirname(p)), path.basename(p)); } };
 const paths = process.argv.slice(2).filter((a) => a !== '--json').map((p, k) => {
-  const f = Object.entries(c.folders).find(([, v]) => p === v.path || p.startsWith(v.path + '/'));
+  const r = real(p);
+  const f = Object.entries(c.folders).find(([, v]) => r === v.path || r.startsWith(v.path + '/'));
   if (!f) return { path: p, verdict: 'outside' };
-  const v = verdict[k % 2 === 0 ? c.code : (c.toCode ?? 0)];
+  const own = Object.entries(c.verdicts ?? {}).find(([end]) => r.endsWith('/' + end));
+  const v = own ? own[1] : verdict[k % 2 === 0 ? c.code : (c.toCode ?? 0)];
   return { path: p, verdict: v, folder: f[0], detail: v === 'caught-up' ? '' : (c.why ?? '') };
 });
 const folders = {};
@@ -125,7 +131,8 @@ process.stdout.write(JSON.stringify({ paths, folders }));
       '      "paused set") [ -f "$d/pause-fails" ] && exit 1; echo "$4 $7" >> "$d/paused.log"; echo "$7" > "$d/paused-$4";;',
       '      "paused get") cat "$d/paused-$4" 2>/dev/null || echo false;;',
       '    esac;;',
-      '  "cli debug file") echo "{}";;',
+      // ignored.txt: paths this machine's Syncthing ignores, one to a line, as the folder's index names them.
+      `  "cli debug file") grep -qxF "$5" "$d/ignored.txt" 2>/dev/null && echo '{"ignored": true}' || echo "{}";;`,
       'esac',
       '',
     ].join('\n'),
@@ -379,4 +386,65 @@ export function killedAt(
       throw new Error('killed');
     };
   return { over: { sh: step(whole.sh, (s) => s), ssh: step(whole.ssh, (a) => a.at(-1)!) }, steps: () => k };
+}
+
+export const desk = (home: string) => path.join(home, 'Working', 'desk');
+export const shelf = (home: string) => path.join(home, 'Working', 'repos');
+export const onShelf = (home: string) => path.join(shelf(home), 'example.com', 'grp', 'proj');
+export const ORIGIN = 'git@example.com:grp/proj.git';
+export const sh = (cwd: string, script: string) => execFileSync('sh', ['-c', script], { cwd, encoding: 'utf8' }).trim();
+
+/** Each machine's desk and shelf under its own ~/Working, three Syncthing folders on each; the origin on example.com. */
+export function setUpShelf(): void {
+  for (const home of [here, m3]) {
+    fs.mkdirSync(shelf(home), { recursive: true });
+    fs.mkdirSync(desk(home), { recursive: true });
+    setSync(home, (c) => {
+      const peer = [{ device: ID(home === here ? m3 : here), name: 'peer' }];
+      c.folders = {
+        'AI Projects': { path: path.join(home, 'AI Projects'), peers: peer },
+        desk: { path: desk(home), peers: peer },
+        repos: { path: shelf(home), peers: peer },
+      };
+    });
+  }
+  git(projDir(here), 'remote', 'add', 'origin', ORIGIN);
+  const env = path.join(base, 'env.yaml');
+  fs.writeFileSync(
+    env,
+    fs.readFileSync(env, 'utf8').replace('move:\n', 'move:\n  desk: ~/Working/desk\n  shelf: ~/Working/repos\n'),
+  );
+}
+
+/** A clone of the project's server on both shelves, its origin the project's. */
+export function secondClone(): void {
+  const server = path.join(base, 'server.git');
+  execFileSync('git', ['clone', '-q', '--bare', projDir(here), server]);
+  execFileSync('git', ['clone', '-q', server, onShelf(here)]);
+  git(onShelf(here), 'remote', 'set-url', 'origin', ORIGIN);
+  fs.cpSync(onShelf(here), onShelf(m3), { recursive: true });
+}
+
+/** The project's origin a real server: its branches are on origin, the upstream set; the URL stays example.com. */
+export function withServer(): string {
+  const root = projDir(here);
+  const server = path.join(base, 'server.git');
+  execFileSync('git', ['clone', '-q', '--bare', root, server]);
+  git(root, 'remote', 'set-url', 'origin', server);
+  git(root, 'fetch', '-q', 'origin');
+  const branch = git(root, 'symbolic-ref', '--short', 'HEAD').toString().trim();
+  git(root, 'branch', '-q', `--set-upstream-to=origin/${branch}`);
+  git(root, 'remote', 'set-url', 'origin', ORIGIN);
+  return branch;
+}
+
+/** The project, all of it committed and on its server: nothing of its own. */
+export function allOnServer(): string {
+  withServer();
+  const root = projDir(here);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'all of it');
+  git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
+  git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
+  return root;
 }

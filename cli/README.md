@@ -85,7 +85,8 @@ vdx take --resume [--dry-run]       # the interrupted move, take or shelve of th
 # The same onto the desk (move.desk) and back onto the shelf (move.shelf): take leaves a relative link on the shelf
 # at the project's place; shelve puts it there and keeps its own work (commits, stashes, changes, ignored files)
 # beside the clone in <place>.own/, which the next take brings back. --leave-link (take, move): the old place gets a
-# link to the new one, the same on every machine
+# link to the new one, the same on every machine. The last line about a project: ✓ … nothing lost, or ⚠ … but: what did
+# not come out and what follows from it
 vdx take <project-path>... [--in <group>] [--leave-link] [--dry-run]
 vdx shelve <project-path>... [--dry-run]
 

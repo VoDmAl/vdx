@@ -742,8 +742,13 @@ project of the desk taken again: its link follows it (--in another group), or is
 where it is missing. A project taken from the shelf gets back what vdx shelve kept beside
 it — its branches, stashes, uncommitted work and ignored files — once Syncthing has settled
 the move (see vdx move --help); the set beside it goes once all of it is back, and what did
-not come back is named and stays there. Not settled: the set stays, and vdx take of the
-project on the desk brings it back later.
+not come back is named and stays there. A file of it that is in the project already in
+another version: the project's stays as it is, the one kept stays in the set (0.90), both
+named; sorted out, vdx take of the project on the desk brings the rest. Not settled: the
+set stays, and the same command brings it back later.
+
+The last line about each project says how it ended (0.90): ✓ on the desk, nothing lost —
+or ⚠ on the desk, but: what did not come out and what follows from it.
 
   --in <group>  a group on the desk: GA, SPACE, limex-team/sparta; without it, the top
   --leave-link  leave a link at the old place too, to the new one (0.89; vdx move --help) —
@@ -779,6 +784,10 @@ clone on the shelf puts it beside later. The memory path is left as it is; that 
 it. A clone already on the shelf with its own inside (a shelve that stopped half-way, work
 done on the shelf) gets the same once Syncthing has settled on it, and nothing moves; with
 nothing of its own — nothing to do.
+
+The last line about each project says how it ended (0.90): ✓ on the shelf, nothing lost,
+and where its own is — or ⚠ on the shelf, but: what did not come out and what follows from
+it. A step that git refused is named with git's reason.
 
 A place a clone of the same repository holds makes the project a second checkout of it
 (0.83): before the pause its uncommitted work (the index too) and its stash entries become

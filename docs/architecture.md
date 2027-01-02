@@ -169,6 +169,9 @@ next-step.ts   «What next»: следующий уровень оси ниже 
   ссылка, второй клон, снятие ссылки) `carryOut` делает на каждой машине с полкой, пока папки
   Syncthing на паузе: ссылка одной машины теряется, папка, удалённая на одной, остаётся у
   других с игнорируемым (DL #28 кристалла `claude-memory-in-project`).
+- Итог `take` и `shelve` — последняя строка о проекте: `verdict` в `own.ts` по `Ending` (`but`, `note`, `gone`). `but`
+  копится в `MoveItem` там же, где печатается `✗` или `⚠` (`Carry.but` в `move-run.ts`), и едет в состоянии переноса:
+  `--resume` называет и то, что не вышло до обрыва. Новый шаг, который может не пройти, пишет обе строки.
 - `clone.ts` — `vdx clone`: место и поиск по remote — из `shelf.ts` (`remotes`, `scanShelf`, `placeFor`), клон —
   в `.vdx-clone-<машина>-<pid>` рядом с полкой или столом, вне папки Syncthing, потом переименование на место.
 - `clone-guard.ts` — ответ хука плагина `clone-place.sh`: `git clone` и `gh repo clone` в команде Bash (`clonesIn`)

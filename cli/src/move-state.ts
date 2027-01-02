@@ -6,7 +6,7 @@ import { shellQuote, type MoveHook } from './ai.ts';
 import { at, dict, list, str } from './narrow.ts';
 import type { Machine, MoveDeps } from './move-steps.ts';
 import { STATE_SH } from './move-steps.ts';
-import type { Finish, Prepare, Undo } from './own.ts';
+import type { Ending, Finish, Prepare, Undo } from './own.ts';
 import type { PersonalHost } from './memory.ts';
 
 /**
@@ -48,8 +48,8 @@ export interface ShelfSteps {
   unlink?: { path: string; target: string };
 }
 
-/** One project of a move: what it is, and the steps its plan came to, machines by their labels. */
-export interface MoveItem {
+/** One project of a move: what it is, and the steps its plan came to, machines by their labels; how it ended. */
+export interface MoveItem extends Ending {
   name: string;
   from: string;
   to: string;

@@ -41,7 +41,7 @@ import {
   zoxideScript,
 } from './move-steps.ts';
 import { errorMessage } from './narrow.ts';
-import { finishOwn, prepareOwn, undoPrepared } from './own.ts';
+import { finishOwn, prepareOwn, undoPrepared, verdict } from './own.ts';
 import { settle, type SettleDeps, type Spot } from './settle.ts';
 import { parseTrust, type Trust, trustScript } from './trust.ts';
 
@@ -74,16 +74,19 @@ export function settleDepsOf(deps: MoveDeps): SettleDeps {
 /**
  * After this machine's own steps — its own beside a clone or back from beside it, a clone onto the server branch, the
  * memory path: Syncthing scans where they wrote, here and on each machine with the path, and the others have it
- * (claude-memory-in-project Sidetrack #18). false — not settled, said.
+ * (claude-memory-in-project Sidetrack #18). null — they have it, else what the last line about the project says.
  */
-export function carried(spots: Spot[], settling: SettleDeps, deps: MoveDeps): boolean {
-  if (!spots.length) return true;
+export function carried(spots: Spot[], settling: SettleDeps, deps: MoveDeps): string | null {
+  if (!spots.length) return null;
   const what = [...new Set(spots.map((s) => tilde(s.path, deps.home)))].join(', ');
   const done = settle(spots, what, settling);
-  if (done.ok) return true;
+  if (done.ok) return null;
   deps.log(`⚠ Syncthing has not carried what this machine wrote in ${what} to the others: ${done.why}`);
-  return false;
+  return `the other machines do not have all of it yet (${done.why}) — no work on it there before they do`;
 }
+
+/** Where a project is once its `vdx take` or `vdx shelve` is through, as its last line says it. */
+export const WHERE: Record<string, string> = { take: 'on the desk', shelve: 'on the shelf' };
 
 /** "t23b@m3-2 on m3 (idle, conversation 11111111)". */
 export function describeSession(machine: string, live: LiveSession): string {
@@ -197,6 +200,11 @@ class Carry {
 
   private place(p: string): string {
     return tilde(p, this.deps.home);
+  }
+
+  /** What of a project did not come out, and what follows from it: its last line says so. */
+  private but(mv: MoveItem, what: string): void {
+    (mv.but ??= []).push(what);
   }
 
   /** Nothing has moved: what was prepared is undone, the sessions start again where they were. */
@@ -338,6 +346,8 @@ class Carry {
         if (!ran || ran.status !== 0) {
           state.failed = true;
           deps.log(`✗ ${m.label} keeps a note of this move${outcome(ran)} — there: ${forgetScript(state.id)}`);
+          for (const mv of this.moved())
+            this.but(mv, `${m.label} keeps a note of this move, and the next one stops at it until the note goes`);
         }
       }
   }
@@ -398,6 +408,7 @@ class Carry {
           log(
             `✗ ${mv.name}: not removed on ${label}${outcome(ran)} — there: rm -rf ${shellQuote(onMachine(mv.from, home, state.homes[label] ?? null))}`,
           );
+          this.but(mv, `its old folder is still on ${label}, to be removed there by the line above`);
         }
       }
       if (gone.length) log(`✓ ${mv.name}: ${this.place(mv.from)} gone on ${gone.join(', ')}`);
@@ -413,10 +424,11 @@ class Carry {
     // Once every machine's mv is through: what goes back needs its old place free.
     if (mv.left) {
       const { path: at, target } = mv.left;
-      this.link(mv, i, mv.left, mv.mvOn, [], false, (label) => {
+      const remedy = (label: string) => {
         const there = shellQuote(onMachine(at, home, state.homes[label] ?? null));
         return `on every machine: ln -s ${shellQuote(target)} ${there}`;
-      });
+      };
+      this.link(mv, i, mv.left, mv.mvOn, [], false, remedy, 'what calls it by its old place does not find it there');
     }
     // vdx take: the link on the shelf, on every machine that has the shelf — the project is in place either way.
     const link = mv.shelf?.link;
@@ -424,7 +436,8 @@ class Carry {
       delete mv.undo;
       this.save();
       const makes = () => `vdx take ${shellQuote(mv.to)} makes it`;
-      this.link(mv, i, link, mv.linkOn, mv.linkedOn, mv.shelf?.dropClone === true, makes);
+      const means = 'the shelf there does not know it is on the desk';
+      this.link(mv, i, link, mv.linkOn, mv.linkedOn, mv.shelf?.dropClone === true, makes, means);
     }
     return true;
   }
@@ -438,6 +451,8 @@ class Carry {
     linked: string[],
     dropClone: boolean,
     remedy: (label: string) => string,
+    /** What follows where there is none. */
+    means: string,
   ): void {
     const { state, deps } = this;
     const ok = [...linked];
@@ -447,6 +462,7 @@ class Carry {
       else {
         state.failed = true;
         deps.log(`✗ ${mv.name}: no link ${this.place(link.path)} on ${label}${outcome(ran)} — ${remedy(label)}`);
+        this.but(mv, `no link ${this.place(link.path)} on ${label}, ${means}`);
       }
     }
     const inOrder = state.machines.map((m) => m.label).filter((l) => ok.includes(l));
@@ -509,6 +525,8 @@ class Carry {
             `✗ worktrees of ${path.basename(main)} on ${label}: git worktree repair failed${outcome(ran)} — ` +
               `there: git -C ${shellQuote(newMain)} worktree repair ${newLinked.map((w) => shellQuote(w)).join(' ')}`,
           );
+          for (const mv of ends.filter((x) => x.mvOn.includes(label)))
+            this.but(mv, `on ${label} git does not find the worktrees of ${path.basename(main)}, see the ✗ line`);
         }
       }
       if (ok.length) log(`✓ worktrees of ${path.basename(main)}: links repaired on ${ok.join(', ')}`);
@@ -558,6 +576,10 @@ class Carry {
             trust === 'lost' ? 'a running Claude Code wrote over the record' : (why ?? 'no answer')
           }; there: vdx doctor --fix ${shellQuote(onMachine(mv.to, deps.home, state.homes[label] ?? null))}`,
         );
+        this.but(
+          mv,
+          `Claude Code on ${label} asks about trust in the folder again, and a session in the background waits`,
+        );
       }
     }
   }
@@ -597,12 +619,18 @@ class Carry {
     for (const mv of items) {
       // What the project keeps beside it on the shelf, before the memory path is read: vdx take brings back
       // settings.local.json and an ignored .claude/memory/ first.
-      if (later.has(mv) && mv.finish) log(`⚠ ${mv.name}: ${mv.finishLater ?? 'its own steps are not done'}`);
-      else if (mv.finish && mv.finished !== 'done') {
+      if (later.has(mv) && mv.finish) {
+        const undone = mv.finishLater ?? 'its own steps are not done';
+        log(`⚠ ${mv.name}: ${undone}`);
+        this.but(mv, undone);
+      } else if (mv.finish && mv.finished !== 'done') {
         const again = mv.finished === 'begun';
         mv.finished = 'begun';
         this.save();
-        if (!finishOwn(mv.finish, mv.to, state.today, again, deps, () => this.save())) state.failed = true;
+        const done = finishOwn(mv.finish, mv.to, state.today, again, deps, () => this.save());
+        if (!done.ok) state.failed = true;
+        for (const what of done.but ?? []) this.but(mv, what);
+        if (done.note) mv.note = done.note;
         mv.finished = 'done';
         this.save();
         wrote.push(spot(mv), ...mv.finishWrites.map((p) => ({ path: p, machines: state.machines })));
@@ -617,11 +645,11 @@ class Carry {
           // A second checkout that went: the clone it left its own in is not where its memory goes.
           if (!mv.drop && fs.existsSync(mv.to) && memoryApplies(mv.to, ctx)) {
             const memory = memoryState(mv.to, ctx);
-            if (memory.kind === 'moved' && mv.fixMemory && later.has(mv))
-              log(
-                `  ⚠ the memory path still leads to the old place — once Syncthing has settled: vdx doctor --fix ${shellQuote(this.place(mv.to))}`,
-              );
-            else if (memory.kind === 'moved' && mv.fixMemory) {
+            if (memory.kind === 'moved' && mv.fixMemory && later.has(mv)) {
+              const fix = `once Syncthing has settled: vdx doctor --fix ${shellQuote(this.place(mv.to))}`;
+              log(`  ⚠ the memory path still leads to the old place — ${fix}`);
+              this.but(mv, `a session there finds none of its notes, the memory path leads to the old place — ${fix}`);
+            } else if (memory.kind === 'moved' && mv.fixMemory) {
               const fixed = fixProjectMemory(mv.to, memory, ctx, {
                 ask: () => null,
                 log,
@@ -636,13 +664,23 @@ class Carry {
               log('  commit .claude/settings.json with the project: the memory path in it moved');
           }
         } catch (e) {
-          log(`  ✗ ${errorMessage(e)} — vdx doctor --fix ${shellQuote(mv.to)}`);
+          const fix = `vdx doctor --fix ${shellQuote(mv.to)}`;
+          log(`  ✗ ${errorMessage(e)} — ${fix}`);
+          this.but(
+            mv,
+            `its conversations or its notes may not be found in the new place (${errorMessage(e)}) — ${fix}`,
+          );
         }
         for (const line of mv.after) log(`  ${line}`);
         this.zoxide(mv);
         for (const h of state.hooks) {
           const status = deps.hook(h.command, { VDX_MOVE_FROM: mv.from, VDX_MOVE_TO: mv.to });
           log(`${status === 0 ? '✓' : '✗'} ${h.name} (move.after)${status === 0 ? '' : ` — exit ${status}`}`);
+          if (status !== 0)
+            this.but(
+              mv,
+              `${h.name} (move.after) failed, exit ${status} — what it keeps by the path may still have the old one`,
+            );
         }
       }
       mv.done = true;
@@ -652,7 +690,10 @@ class Carry {
     // Before the sessions start again — one on another machine reads the memory path there — and before the command
     // says it is done: a folder Syncthing does not watch here (the shelf on m3) shows this machine's writes to the
     // others only at its next full rescan, a day later (infra-hq `settle-after-own-unscanned`, Sidetrack #18).
-    if (!carried(wrote, this.settling, deps)) state.failed = true;
+    const behind = carried(wrote, this.settling, deps);
+    if (behind === null) return;
+    state.failed = true;
+    for (const mv of items.filter((x) => wrote.some((s) => s.path === x.to))) this.but(mv, behind);
   }
 
   /** `zoxideScript` on each machine, said in one line: where paths moved, where it failed. */
@@ -666,9 +707,10 @@ class Carry {
         zoxideScript(onMachine(mv.from, deps.home, there), onMachine(mv.to, deps.home, there), there),
       );
       const counts = /^(\d+) (\d+)$/.exec(ran?.stdout.trim() ?? '');
-      if (!ran || ran.status !== 0)
+      if (!ran || ran.status !== 0) {
         deps.log(`  ✗ zoxide on ${label}${outcome(ran)}: its paths still lead to ${this.place(mv.from)}`);
-      else if (counts && (counts[1] !== '0' || counts[2] !== '0'))
+        this.but(mv, `z on ${label} still goes to the old place`);
+      } else if (counts && (counts[1] !== '0' || counts[2] !== '0'))
         moved.push(`${label} ${counts[1]}${counts[2] !== '0' ? ` (${counts[2]} gone)` : ''}`);
     }
     if (moved.length) deps.log(`  zoxide: paths under it moved — ${moved.join(', ')}`);
@@ -704,12 +746,20 @@ class Carry {
       hq: f.mode === 'hq',
     });
     deps.log(`${status === 0 ? '✓' : '✗'} started again: ${said}${status === 0 ? '' : ` — exit ${status}`}`);
+    const mv = this.state.moves[f.project]!;
+    if (status !== 0 && mv.status === 'moved') this.but(mv, `its session did not start again: ${said}`);
   }
 
-  /** What did not move is named; the state goes, unless a folder is still paused or a project half-way. */
+  /**
+   * The last lines: of each project that `vdx take` or `vdx shelve` moved, whether it is all right (Sidetrack #9); what
+   * did not move. The state goes, unless a folder is still paused or a project half-way.
+   */
   private end(): number {
     const { state, deps } = this;
     const { log, home } = deps;
+    const where = WHERE[state.verb];
+    for (const mv of where ? this.moved() : [])
+      log(verdict(mv.name, mv.drop ? 'its clone on the shelf has all of its work' : where!, mv));
     const half = state.moves.filter((mv) => mv.status === 'backing');
     if (half.length || state.paused.length) {
       this.save();

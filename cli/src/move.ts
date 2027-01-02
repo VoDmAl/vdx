@@ -48,7 +48,7 @@ import {
   within,
 } from './move-steps.ts';
 import { at, dict, errorMessage, list, str } from './narrow.ts';
-import type { Finish, Prepare } from './own.ts';
+import type { Ending, Finish, Prepare } from './own.ts';
 import { settle, type Spot } from './settle.ts';
 
 /**
@@ -105,6 +105,8 @@ export interface Planned {
    * place, and the other machines have it, before the command ends (Sidetrack #18).
    */
   finishWrites?: string[];
+  /** What goes with a second clone or checkout and is kept nowhere: the last line names it. */
+  gone?: Ending['gone'];
   /** false: the memory path stays as it is (`vdx shelve`: the shelf is an archive; the next take sets it). */
   fixMemory?: boolean;
   /** After the questions, before the pause, on this machine; undone when nothing moves. */
@@ -120,7 +122,10 @@ export interface Planned {
 interface SyncAt {
   /** The Syncthing folder (its id) the path lies in; null — none. */
   folder: string | null;
-  /** 0 caught up, 1 changes on the way, 2 not in a Syncthing folder, 3 cannot tell. */
+  /**
+   * 0 caught up, 1 changes on the way, 2 not in a Syncthing folder, 3 cannot tell, 4 a change made on that machine its
+   * Syncthing has not scanned, 5 one it scanned and no other machine has (VERDICT_CODE).
+   */
   code: number;
   /** Its own words for the verdict: a paused folder, one in error, a list of what is on its way it did not get. */
   why?: string;
@@ -202,7 +207,22 @@ const stays = (): ProjectPlan => ({
 /** Paths under the home directory whose content a cloud service keeps the same on every machine. */
 const CLOUD_DIRS = ['Dropbox', 'Library/CloudStorage', 'Library/Mobile Documents'];
 export const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'tcsh']);
-const VERDICT_CODE: Record<string, number> = { 'caught-up': 0, ignored: 0, incoming: 1, outside: 2, unknown: 3 };
+/**
+ * syncthing-caught-up's verdicts. The last two come for a file or a link only: of a
+ * move's paths, for a new place or a link's place where one was and is gone. Neither refuses the move: it has the place
+ * scanned and waits until the others have it, with the old places (`settle`; claude-memory-in-project DL #37).
+ */
+const VERDICT_CODE: Record<string, number> = {
+  'caught-up': 0,
+  ignored: 0,
+  incoming: 1,
+  outside: 2,
+  unknown: 3,
+  unscanned: 4,
+  outgoing: 5,
+};
+/** What a machine's Syncthing has yet to do with its own last change at a place, by the code. */
+const NOT_CARRIED: Record<number, string> = { 4: 'has not scanned', 5: 'has not sent' };
 
 /** This machine, then the profile's other machines (`session.machines`). */
 export function profileMachines(environment: Environment, env: NodeJS.ProcessEnv): Machine[] {
@@ -214,6 +234,13 @@ export function profileMachines(environment: Environment, env: NodeJS.ProcessEnv
       .map((m) => ({ label: m, host: m })),
   ];
 }
+
+/**
+ * What to ask syncthing-caught-up about a place where a link stands: it follows links, so of the link on the shelf it
+ * said where the project on the desk lies, and `vdx shelve` moved the project into a shelf that was not paused
+ * (claude-memory-in-project Sidetrack #21). A name beside the link, where nothing is, lies in the link's own folder.
+ */
+const PLACE_SH = `place() { if [ -L "$1" ]; then printf '%s\\n' "\${1%/*}/.vdx-place"; else printf '%s\\n' "$1"; fi; }`;
 
 export const FIND_CAUGHT_UP =
   'c=$(command -v syncthing-caught-up 2>/dev/null) || c="$HOME/.local/bin/syncthing-caught-up"';
@@ -232,6 +259,7 @@ function probeScript(moves: Planned[], home: string): string {
     FIND_CAUGHT_UP,
     DEV_SH,
     UNFINISHED_SH,
+    PLACE_SH,
     'if command -v syncthing >/dev/null 2>&1; then',
     `  id=$(syncthing cli show system 2>/dev/null | sed -n 's/.*"myID": *"\\([^"]*\\)".*/\\1/p' | head -n 1)`,
     '  echo "myid ${id:-none}"',
@@ -250,6 +278,7 @@ function probeScript(moves: Planned[], home: string): string {
       '  fi',
       'fi',
       `if [ -L "$d${i}" ]; then printf 'destlink ${i} %s\\n' "$(readlink "$d${i}")"; elif [ -e "$d${i}" ]; then echo "dest ${i}"; fi`,
+      `sd${i}=$(place "$d${i}")`,
     );
     const s = m.shelf;
     if (s) lines.push(`[ -d ${remotePathWord(s.root, home)} ] && echo "shelf ${i}"`);
@@ -257,11 +286,12 @@ function probeScript(moves: Planned[], home: string): string {
       lines.push(
         `l${i}=${remotePathWord(s.link.path, home)}`,
         `if [ -L "$l${i}" ]; then printf 'link ${i} %s\\n' "$(readlink "$l${i}")"; elif [ -e "$l${i}" ]; then echo "linktaken ${i}"; fi`,
+        `sl${i}=$(place "$l${i}")`,
       );
   });
   // Not --fast: with files needed anywhere in the Syncthing folder it cannot tell whether
   // they lie in this one, and a busy folder always needs some (exit 3, 2026-10-27).
-  const words = moves.map((m, i) => `"$o${i}" "$d${i}"${m.shelf?.link ? ` "$l${i}"` : ''}`).join(' ');
+  const words = moves.map((m, i) => `"$o${i}" "$sd${i}"${m.shelf?.link ? ` "$sl${i}"` : ''}`).join(' ');
   lines.push(
     `if [ -x "$c" ]; then printf 'caught '; "$c" --json ${words} 2>/dev/null | tr -d '\\n'; echo; else echo "caught none"; fi`,
     'if command -v docker >/dev/null 2>&1; then',
@@ -291,11 +321,19 @@ function parseCaught(text: string, probe: Probe, moves: Planned[]): void {
     return;
   }
   const paths = list(at(data, 'paths'));
-  const syncAt = (p: unknown): SyncAt => ({
-    folder: str(at(p, 'folder')) ?? null,
-    code: VERDICT_CODE[str(at(p, 'verdict')) ?? ''] ?? 3,
-    why: str(at(p, 'detail')),
-  });
+  const syncAt = (p: unknown): SyncAt => {
+    const verdict = str(at(p, 'verdict')) ?? '';
+    const code = VERDICT_CODE[verdict];
+    const detail = str(at(p, 'detail'));
+    return {
+      folder: str(at(p, 'folder')) ?? null,
+      code: code ?? 3,
+      why:
+        code === undefined && verdict
+          ? `syncthing-caught-up answers "${verdict}", which this vdx does not know${detail ? `: ${detail}` : ''}`
+          : detail,
+    };
+  };
   // The paths as probeScript gave them: old and new place, then the shelf link's place, if any.
   let k = 0;
   moves.forEach((m, i) => {
@@ -393,11 +431,9 @@ function parseProbe(text: string, moves: Planned[]): Probe {
 const because = (s: SyncAt | undefined): string => (s?.why ? ` — ${s.why}` : '');
 
 function caughtUpProblem(s: SyncAt | undefined): string | null {
-  const code = s?.code;
-  if (code === undefined || code === 0 || code === 2) return null;
-  if (code === 1) return 'Syncthing still has changes of the folder on the way';
-  if (code === 3) return `Syncthing cannot tell whether it has caught up with the folder${because(s)}`;
-  return `syncthing-caught-up answered ${code}`;
+  if (s?.code === 1) return 'Syncthing still has changes of the folder on the way';
+  if (s?.code === 3) return `Syncthing cannot tell whether it has caught up with the folder${because(s)}`;
+  return null;
 }
 
 /**
@@ -708,6 +744,8 @@ export function carryOut(
 
   const sessions: MoveSession[] = [];
   const lines: string[][] = moves.map(() => []);
+  /** New places where a machine's own change has not gone to the others: settled with the old places. */
+  const places: Spot[] = [];
   moves.forEach((mv, i) => {
     const plan = plans[i]!;
     const at = affected(i);
@@ -719,6 +757,19 @@ export function carryOut(
         refusals.push(`${tilde(mv.to, home)} is taken on ${m.label} — a link to ${dl}`);
     }
     shelfChecks(mv, i, plan, machines, probes, home, refusals);
+    for (const [place, k] of [
+      [mv.to, 'to'],
+      [mv.shelf?.link?.path, 'link'],
+    ] as const) {
+      const late = place ? machines.filter((m) => NOT_CARRIED[sync(m, i)?.[k]?.code ?? 0]) : [];
+      if (!place || !late.length) continue;
+      const folder = sync(late[0]!, i)![k]!.folder;
+      places.push({ path: place, machines: machines.filter((m) => sync(m, i)?.[k]?.folder === folder) });
+      for (const m of late)
+        lines[i]!.push(
+          `Syncthing on ${m.label} ${NOT_CARRIED[sync(m, i)![k]!.code]} its last change at ${tilde(place, home)} — scanned and waited for before the move`,
+        );
+    }
     for (const m of movers) {
       const p = caughtUpProblem(sync(m, i)?.from);
       if (p) refusals.push(`${mv.name} on ${m.label}: ${p}`);
@@ -871,7 +922,10 @@ export function carryOut(
     return EXIT_MOVED;
   }
   if (input.dryRun) {
-    if (plans.some((p) => p.pick)) log('dry run: which copy goes is asked at the move; Enter takes 1');
+    if (plans.some((p) => p.pick))
+      log(
+        `dry run: which copy goes is asked at the move; Enter takes 1${deps.interactive ? '' : ' — asked in a terminal only: without one the move refuses'}`,
+      );
     log('dry run: nothing moved');
     return EXIT_MOVED;
   }
@@ -879,11 +933,15 @@ export function carryOut(
   // Syncthing has settled the folders to move on the machines that move them, before anything is asked or closed: a
   // busy Syncthing (a rescan after the last pause) is waited for here, while the sessions still run (DL #31).
   const settling = settleDepsOf(deps);
-  const toMove = moves.flatMap((mv, i): Spot[] => (mv.stay || mv.drop ? [] : [{ path: mv.from, machines: mvOn(i) }]));
+  const toMove = [
+    ...moves.flatMap((mv, i): Spot[] => (mv.stay || mv.drop ? [] : [{ path: mv.from, machines: mvOn(i) }])),
+    ...places,
+  ];
   const what = toMove.map((s) => tilde(s.path, home)).join(', ');
   const ready = settle(toMove, what, settling);
   if (!ready.ok) {
-    log(`✗ Syncthing has not settled the folder(s) to move: ${ready.why} — their copies may differ`);
+    const also = places.length ? ` and ${places.map((s) => tilde(s.path, home)).join(', ')}` : '';
+    log(`✗ Syncthing has not settled the folder(s) to move${also}: ${ready.why} — their copies may differ`);
     log('nothing moved');
     return EXIT_REFUSED;
   }
@@ -952,6 +1010,7 @@ export function carryOut(
       linkOn: labels(shelves.filter((m) => !linked.includes(m))),
       linkedOn: labels(linked),
       ...(left[i] ? { left: left[i] } : {}),
+      ...(mv.gone ? { gone: mv.gone } : {}),
       after: staysBehind(mv, i, plan, mvOn(i), here, probes, home),
     };
   });
@@ -1208,6 +1267,9 @@ function describeCopy(c: Copy, i: number, probes: Map<Machine, Probe>, here: Mac
   return `${who} — ${kind}${state}${c.machines.includes(here) ? '   ← where you are' : ''}`;
 }
 
+/** A step's output whole: the list of a project's untracked files goes past the 1 MB spawnSync keeps by itself. */
+const MAX_OUTPUT = 256 * 1024 * 1024;
+
 export function defaultMoveDeps(base: {
   env: NodeJS.ProcessEnv;
   home: string;
@@ -1224,6 +1286,7 @@ export function defaultMoveDeps(base: {
       cwd: '/',
       env: { ...base.env, HOME: base.home, ...extra },
       encoding: 'utf8',
+      maxBuffer: MAX_OUTPUT,
       stdio: capture ? ['ignore', 'pipe', 'ignore'] : ['ignore', 2, 2],
     });
     return { status: res.status ?? 1, stdout: res.stdout ?? '' };
@@ -1232,7 +1295,11 @@ export function defaultMoveDeps(base: {
     ...base,
     sh: (script) => shell(script),
     ssh: (args) => {
-      const res = spawnSync('ssh', args, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' });
+      const res = spawnSync('ssh', args, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+        maxBuffer: MAX_OUTPUT,
+      });
       if (at(res.error, 'code') === 'ENOENT') return null;
       return { status: res.status ?? 255, stdout: res.stdout ?? '' };
     },

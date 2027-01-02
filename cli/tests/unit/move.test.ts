@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { parseEnvironment, shellQuote } from '../../src/ai.ts';
 import { projectDirName } from '../../src/conversations.ts';
 import { runMove } from '../../src/move.ts';
@@ -19,16 +19,17 @@ import { deskLinkNotes, runShelve, runTake } from '../../src/shelf.ts';
 import { runResume } from '../../src/move-resume.ts';
 import {
   alive,
+  allOnServer,
   base,
   bin,
   caughtUp,
   config,
   CONVERSATION,
   deps,
+  desk,
   ga,
   git,
   here,
-  ID,
   json,
   killedAt,
   killSteps,
@@ -36,17 +37,24 @@ import {
   m3,
   move,
   notes,
+  onShelf,
+  ORIGIN,
   pausedLog,
   processGone,
   projDir,
   restarts,
   scansLog,
+  secondClone,
   session,
   setSync,
   setUp,
+  setUpShelf,
+  sh,
+  shelf,
   syncedFolder,
   tearDown,
   tool,
+  withServer,
   write,
 } from './two-machines.ts';
 
@@ -349,42 +357,10 @@ describe('vdx move', () => {
 // Each command runs on two fake machines through shells, with up to four Syncthing settles since 0.83.1: a test of
 // two commands went past 20 s on a loaded station (load 14, 2026-12-06).
 describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
-  const desk = (home: string) => path.join(home, 'Working', 'desk');
-  const shelf = (home: string) => path.join(home, 'Working', 'repos');
-  const onShelf = (home: string) => path.join(shelf(home), 'example.com', 'grp', 'proj');
-  const ORIGIN = 'git@example.com:grp/proj.git';
   const take = (input: { sources?: string[]; group?: string } = {}, over: Partial<MoveDeps> = {}, dryRun = false) =>
     runTake({ sources: [projDir(here)], group: 'GA', dryRun, ...input }, deps(over));
   const shelve = (sources: string[], dryRun = false) => runShelve({ sources, dryRun }, deps());
-  /** A clone of the project's server on both shelves, its origin the project's. */
-  const secondClone = () => {
-    const server = path.join(base, 'server.git');
-    execFileSync('git', ['clone', '-q', '--bare', projDir(here), server]);
-    execFileSync('git', ['clone', '-q', server, onShelf(here)]);
-    git(onShelf(here), 'remote', 'set-url', 'origin', ORIGIN);
-    fs.cpSync(onShelf(here), onShelf(m3), { recursive: true });
-  };
-
-  beforeEach(() => {
-    for (const home of [here, m3]) {
-      fs.mkdirSync(shelf(home), { recursive: true });
-      fs.mkdirSync(desk(home), { recursive: true });
-      setSync(home, (c) => {
-        const peer = [{ device: ID(home === here ? m3 : here), name: 'peer' }];
-        c.folders = {
-          'AI Projects': { path: path.join(home, 'AI Projects'), peers: peer },
-          desk: { path: desk(home), peers: peer },
-          repos: { path: shelf(home), peers: peer },
-        };
-      });
-    }
-    git(projDir(here), 'remote', 'add', 'origin', ORIGIN);
-    const env = path.join(base, 'env.yaml');
-    fs.writeFileSync(
-      env,
-      fs.readFileSync(env, 'utf8').replace('move:\n', 'move:\n  desk: ~/Working/desk\n  shelf: ~/Working/repos\n'),
-    );
-  });
+  beforeEach(setUpShelf);
 
   it('take: onto the desk group on every machine, the same relative link on every shelf, the shelf paused too', () => {
     expect(take()).toBe(EXIT_MOVED);
@@ -815,20 +791,6 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
     expect(sh(onShelf(here), 'git for-each-ref refs/vdx-second-clone')).toBe('');
   });
 
-  /** The project's origin a real server: its branches are on origin, the upstream set; the URL stays example.com. */
-  const withServer = (): string => {
-    const root = projDir(here);
-    const server = path.join(base, 'server.git');
-    execFileSync('git', ['clone', '-q', '--bare', root, server]);
-    git(root, 'remote', 'set-url', 'origin', server);
-    git(root, 'fetch', '-q', 'origin');
-    const branch = git(root, 'symbolic-ref', '--short', 'HEAD').toString().trim();
-    git(root, 'branch', '-q', `--set-upstream-to=origin/${branch}`);
-    git(root, 'remote', 'set-url', 'origin', ORIGIN);
-    return branch;
-  };
-  const sh = (cwd: string, script: string) => execFileSync('sh', ['-c', script], { cwd, encoding: 'utf8' }).trim();
-
   it('shelve keeps its own beside the clone, which goes onto the server branch; take brings all of it back', () => {
     const branch = withServer();
     const root = projDir(here);
@@ -1006,7 +968,12 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
 
   describe('interrupted at a step of it, --resume ends as the whole one does', () => {
     /** Killed at its `n`-th step once the plan is written, then gone on with. */
-    const interrupted = (n: number, made: boolean, run: (over: Partial<MoveDeps>) => number) => {
+    const interrupted = (
+      n: number,
+      made: boolean,
+      run: (over: Partial<MoveDeps>) => number,
+      code: number = EXIT_MOVED,
+    ) => {
       const { over, steps } = killedAt(n, made, () => notes(here).length > 0);
       try {
         run(over);
@@ -1014,7 +981,7 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
         expect(String(e)).toContain('killed');
         processGone();
         logs.length = 0;
-        expect(runResume({ dryRun: false }, deps()), logs.join('\n')).toBe(EXIT_MOVED);
+        expect(runResume({ dryRun: false }, deps()), logs.join('\n')).toBe(code);
         return;
       }
       expect(steps()).toBeLessThan(n);
@@ -1122,6 +1089,34 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
       ended();
     });
 
+    // The 48th to the 59th bring the uncommitted work back beside an untracked file that is there already: applied,
+    // the other one put into the set, the stash entry dropped (Sidetrack #9; every step of 46-62, 2027-01-02).
+    it.each(
+      killSteps([
+        [55, true],
+        [57, true],
+        [59, true],
+      ]),
+    )('take, an untracked file of the work there, another one: step %i, made: %s', { timeout: 120_000 }, (n, made) => {
+      withOwn();
+      write(path.join(projDir(here), 'notes', 'a.txt'), 'shelved a\n');
+      write(path.join(projDir(here), 'notes', 'b.txt'), 'shelved b\n');
+      expect(shelve([projDir(here)])).toBe(EXIT_MOVED);
+      const clone = onShelf(here);
+      write(path.join(clone, 'notes', 'a.txt'), 'written since\n');
+      interrupted(n, made, (over) => take({ sources: [clone] }, over), EXIT_FAILED);
+      const back = path.join(desk(here), 'GA', 'proj');
+      expect(fs.readFileSync(path.join(back, 'README.md'), 'utf8')).toBe('changed\n');
+      expect(fs.readFileSync(path.join(back, 'notes', 'a.txt'), 'utf8')).toBe('written since\n');
+      expect(fs.readFileSync(path.join(back, 'notes', 'b.txt'), 'utf8')).toBe('shelved b\n');
+      const set = `${clone}.own/2026-10-27 shelve`;
+      expect(fs.readFileSync(path.join(set, 'files', 'notes', 'a.txt'), 'utf8')).toBe('shelved a\n');
+      expect(json(path.join(set, 'state.json'))).toMatchObject({ work: false, stashes: [], files: ['notes/a.txt'] });
+      expect(sh(back, 'git stash list')).toBe('');
+      expect(sh(back, 'git for-each-ref refs/vdx-own')).toBe('');
+      ended();
+    });
+
     it('shelve, its own whole beside the clone, the clone used since: what is there now goes into a set of its own', () => {
       withOwn();
       const { over } = killedAt(1, true, (s) => s.includes("'stash' 'clear'") || s.includes('git stash clear'));
@@ -1188,17 +1183,6 @@ describe('vdx take and vdx shelve', { timeout: 60_000 }, () => {
     expect(fs.existsSync(`${onShelf(here)}.own`)).toBe(false);
     expect(logs.join('\n')).toContain('nothing of its own');
   });
-
-  /** The project, all of it committed and on its server: nothing of its own. */
-  const allOnServer = () => {
-    withServer();
-    const root = projDir(here);
-    git(root, 'add', '-A');
-    git(root, 'commit', '-q', '-m', 'all of it');
-    git(root, 'push', '-q', path.join(base, 'server.git'), 'HEAD');
-    git(root, 'fetch', '-q', path.join(base, 'server.git'), '+refs/heads/*:refs/remotes/origin/*');
-    return root;
-  };
 
   it('ownOf: an entry inside a folder of the list goes with the folder', () => {
     // As git 2.56 lists developer-portal-directus (infra-hq shelve-own-nested-entries, 2026-12-04).
